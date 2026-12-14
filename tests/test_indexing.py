@@ -224,6 +224,6 @@ def test_user_upload_source_type(tmp_path, resolver: BrandResolver, index) -> No
         sections={"dosage_and_administration": "Adults: take 1 to 2 caplets every 4 to 6 hours. Do not exceed 8 caplets in 24 hours."},
     )
     added = temp.add_leaflet(leaflet, source_file="panadol_extra.pdf")
-    assert added == 1
+    assert len(added) == 1 and added[0].source_type == "user_upload"
     hit = temp.search("جرعة بانادول اكسترا", top_k=1)[0].chunk
     assert hit.source_type == "user_upload" and hit.source_file == "panadol_extra.pdf"
