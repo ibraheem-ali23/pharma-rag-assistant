@@ -1,0 +1,16 @@
+chromadb==1.5.9
+edge-tts==7.4.2
+fastapi==0.168.0
+fastembed==0.9.1
+google-genai==3.9.0
+httpx==0.29.0
+numpy==2.5.5
+onnxruntime==1.32.0
+pillow==13.0.0
+pydantic==2.14.4
+pymupdf==2.2
+pytest==9.2.0
+python-dotenv==1.2.4
+rank-bm25==0.2.2
+streamlit==1.68.0
+uvicorn==0.56.0

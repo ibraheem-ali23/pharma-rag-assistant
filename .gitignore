@@ -1,0 +1,29 @@
+# Secrets & local environment
+.env
+.venv/
+
+# Local assistant notes (never commit)
+CLAUDE.md
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# Generated data: raw HTTP cache, vector/BM25 index binaries, model cache, user uploads
+data/raw/
+data/index/
+data/uploads/
+.cache/
+.fastembed_cache/
+*.sqlite3
+*.bin
+*.log
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
