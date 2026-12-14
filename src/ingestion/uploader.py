@@ -16,7 +16,7 @@ import json
 import logging
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -132,10 +132,12 @@ class LeafletUploader:
         (uploads_dir / "leaflets").mkdir(parents=True, exist_ok=True)
 
     # ------------------------------------------------------------------ public API
-    def ingest_path(self, path: Path) -> UploadResult:
-        return self.ingest(path.read_bytes(), path.name)
+    def ingest_path(self, path: Path, drug_name: str | None = None) -> UploadResult:
+        return self.ingest(path.read_bytes(), path.name, drug_name=drug_name)
 
-    def ingest(self, data: bytes, filename: str) -> UploadResult:
+    def ingest(self, data: bytes, filename: str, drug_name: str | None = None) -> UploadResult:
+        """Index one leaflet file. `drug_name` (optional, user-supplied) names the product when the leaflet
+        itself does not print it clearly; the extracted name is kept as an extra brand alias."""
         t0 = time.perf_counter()
         if not data:
             raise UploadError("empty file")
@@ -152,6 +154,9 @@ class LeafletUploader:
             extracted, method, pages_total, pages_ocr = self._from_image(data, ext), "vision_ocr", 1, 1
         else:
             raise UploadError(f"unsupported file type '{ext}' (use PDF, JPG, PNG or WEBP)")
+
+        if drug_name and drug_name.strip():
+            extracted = apply_name_hint(extracted, drug_name)
 
         sections = {s: clean_leaflet_text(extracted.sections.get(s, "") or "") for s in SECTION_NAMES}
         found = [s for s in SECTION_NAMES if sections[s]]
@@ -267,6 +272,13 @@ class LeafletUploader:
 
 
 # ----------------------------------------------------------------------------- helpers
+
+def apply_name_hint(extracted: ExtractedLeaflet, drug_name: str) -> ExtractedLeaflet:
+    """Make the user-supplied product name authoritative, keeping the extracted one as an alias."""
+    hint = drug_name.strip()
+    aliases = [n for n in (extracted.drug_name, *extracted.brand_names) if n and n.strip() and n.strip() != hint]
+    return replace(extracted, drug_name=hint, brand_names=list(dict.fromkeys([hint, *aliases])))
+
 
 def prepare_image(data: bytes, mime: str) -> tuple[bytes, str]:
     """Validate an image and downscale very large ones (keeps OCR quality, cuts upload size/latency)."""

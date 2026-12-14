@@ -1,0 +1,101 @@
+"""Typed request/response models of the PharmaLens HTTP API."""
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from src.models import SourceType
+
+
+class ErrorResponse(BaseModel):
+    """Every non-2xx response: a stable machine code plus friendly English and Arabic messages."""
+
+    error: str = Field(description="quota_exhausted | llm_unavailable | bad_audio | bad_upload | "
+                                   "unsupported_media_type | internal_error")
+    message: str
+    message_ar: str
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+    drugs_indexed: int
+    total_chunks: int
+    model: str = Field(description="Gemini model currently answering (the fallback once the primary is exhausted)")
+    fallback_model: str | None = None
+    llm_configured: bool
+    embedding_model: str
+    source_types: dict[str, int] = Field(default_factory=dict, description="chunk count per source type")
+
+
+class DrugInfo(BaseModel):
+    drug_generic: str
+    display_name: str
+    brand_names_en: list[str] = Field(default_factory=list)
+    brand_names_ar: list[str] = Field(default_factory=list)
+    source_type: SourceType = Field(description="openFDA, or user_upload for drugs known only from uploads")
+    has_uploads: bool = False
+    chunks: int
+
+
+class DrugsResponse(BaseModel):
+    count: int
+    total: int
+    drugs: list[DrugInfo]
+
+
+class ChatRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    query: str = Field(min_length=1, max_length=2000)
+    session_id: str = Field(default="default", min_length=1, max_length=128)
+    include_audio: bool = False
+
+
+class CitationOut(BaseModel):
+    source_id: str
+    drug_generic: str
+    display_name: str
+    section: str
+    section_label: str
+    source_type: SourceType
+    source_file: str
+    excerpt: str
+
+
+class ChatResponse(BaseModel):
+    answer: str
+    citations: list[CitationOut] = Field(default_factory=list)
+    detected_drugs: list[str] = Field(default_factory=list)
+    intent: str
+    language: Literal["ar", "en"]
+    found: bool
+    carried_over: bool = False
+    notes: list[str] = Field(default_factory=list)
+    disclaimer: str = ""
+    session_id: str
+    latency_ms: int = Field(description="end-to-end server time for this request")
+    timings_ms: dict[str, int] = Field(default_factory=dict, description="per-stage times: stt, rag, tts")
+    audio_mp3_b64: str | None = Field(default=None, description="spoken answer (MP3, base64); null if unavailable")
+
+
+class VoiceChatResponse(ChatResponse):
+    transcript: str
+    transcript_language: Literal["ar", "en"]
+
+
+class UploadResponse(BaseModel):
+    filename: str
+    drug_generic: str
+    display_name: str
+    brand_names: list[str] = Field(default_factory=list)
+    sections_extracted: list[str] = Field(default_factory=list)
+    chunks_added: int
+    total_chunks: int
+    duplicate_skipped: bool
+    is_new_drug: bool
+    source_type: SourceType = "user_upload"
+    method: str = Field(description="pdf_text | pdf_text+llm_structuring | pdf_text+vision_ocr | vision_ocr")
+    pages_total: int
+    pages_ocr: int
+    seconds: float
