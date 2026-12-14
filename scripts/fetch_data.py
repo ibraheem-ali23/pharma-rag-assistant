@@ -68,7 +68,7 @@ def main() -> int:
                 skipped.append(target.key)
                 continue
             out = LEAFLETS_DIR / f"{target.key}.json"
-            out.write_text(json.dumps(leaflet.model_dump(), ensure_ascii=False, indent=2), encoding="utf-8")
+            out.write_text(json.dumps(leaflet.model_dump(), ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
             saved.append(target.key)
             log.info(
                 "%-28s ok  sections=%d  %s  %s",

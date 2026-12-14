@@ -105,6 +105,7 @@ def parse_label(record: dict[str, Any], target: DrugTarget) -> Leaflet:
         route=list(openfda.get("route", [])),
         fda_generic_name=(openfda.get("generic_name") or [None])[0],
         us_brand_names=brands[:15],
+        product_note=target.note or None,
         sections=sections,
     )
 

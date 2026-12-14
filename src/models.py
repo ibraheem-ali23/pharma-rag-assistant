@@ -34,6 +34,7 @@ class Leaflet(BaseModel):
     route: list[str] = Field(default_factory=list)
     fda_generic_name: str | None = None
     us_brand_names: list[str] = Field(default_factory=list)
+    product_note: str | None = Field(default=None, description="Caveat about the specific label/strength indexed.")
     sections: dict[str, str] = Field(default_factory=dict)
 
     def non_empty_sections(self) -> list[str]:

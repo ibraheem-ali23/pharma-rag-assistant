@@ -64,6 +64,17 @@ class BM25Store:
     def build(cls, ids: list[str], texts: list[str]) -> "BM25Store":
         return cls(ids, [bm25_tokenize(t) for t in texts])
 
+    def add(self, ids: list[str], texts: list[str]) -> None:
+        """Append new documents: only the new texts are tokenized; corpus statistics are refit."""
+        for cid, text in zip(ids, texts):
+            if cid in self._pos:
+                self.tokenized[self._pos[cid]] = bm25_tokenize(text)
+            else:
+                self._pos[cid] = len(self.ids)
+                self.ids.append(cid)
+                self.tokenized.append(bm25_tokenize(text))
+        self._bm25 = BM25Okapi(self.tokenized, k1=1.4, b=0.6)
+
     def save(self, index_dir: Path) -> Path:
         index_dir.mkdir(parents=True, exist_ok=True)
         path = index_dir / self.FILENAME

@@ -1,0 +1,148 @@
+"""Metadata-filtered hybrid retrieval with lightweight reranking.
+
+* Drugs detected  -> retrieval is hard-filtered to those drugs' chunks (no cross-drug leakage).
+* Interaction     -> retrieve per drug, prioritising drug_interactions / warnings, and boost chunks
+                     that mention the *other* drug (by name, brand or pharmacological class).
+* No drug         -> global hybrid search.
+Reranking = RRF (dense + BM25) x section-intent boost x cross-mention boost. A neural cross-encoder
+was deliberately not used: on CPU it would add seconds per query for little gain over this scheme.
+"""
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass
+
+from src.config import LEAFLETS_DIR
+from src.indexing.hybrid_index import HybridIndex, SearchResult
+from src.models import Chunk
+from src.rag.query_analyzer import Intent, RAGQueryAnalysis
+from src.text_utils import normalize_for_match
+
+INTERACTION_SECTIONS = ("drug_interactions", "warnings_and_precautions")
+CROSS_MENTION_BOOST = 1.6
+PRIMARY_SECTION_BOOST = 1.25  # extra weight for the first interaction section
+
+# Pharmacological class terms a leaflet may use instead of the other drug's name.
+CLASS_TERMS: dict[str, tuple[str, ...]] = {
+    "analgesic_nsaid": ("nsaid", "nonsteroidal anti-inflammatory", "anti-inflammatory"),
+    "analgesic": ("analgesic",),
+    "analgesic_opioid": ("opioid",),
+    "antibiotic": ("antibiotic", "antibacterial"),
+    "cardiovascular": ("antihypertensive", "beta-blocker", "beta-adrenergic", "blood pressure"),
+    "cardiovascular_lipid": ("statin", "hmg-coa"),
+    "cardiovascular_diuretic": ("diuretic", "thiazide"),
+    "cardiovascular_antiplatelet": ("antiplatelet", "platelet"),
+    "cardiovascular_anticoagulant": ("anticoagulant", "warfarin", "bleeding"),
+    "diabetes": ("antidiabetic", "hypoglycemic", "hypoglycemia", "blood glucose", "insulin"),
+    "diabetes_insulin": ("insulin", "hypoglycemia", "antidiabetic", "blood glucose"),
+    "gastrointestinal": ("proton pump", "antacid", "gastric"),
+    "allergy": ("antihistamine",),
+    "respiratory": ("bronchodilator", "beta-agonist", "corticosteroid"),
+    "corticosteroid": ("corticosteroid", "steroid"),
+}
+
+
+@dataclass
+class RetrievedChunk:
+    chunk: Chunk
+    score: float
+    dense_rank: int | None
+    sparse_rank: int | None
+
+    def to_dict(self) -> dict[str, object]:
+        return {**self.chunk.metadata(), "chunk_id": self.chunk.chunk_id, "score": round(self.score, 5),
+                "dense_rank": self.dense_rank, "sparse_rank": self.sparse_rank, "text": self.chunk.text}
+
+
+def _load_categories() -> dict[str, str]:
+    cats: dict[str, str] = {}
+    for p in LEAFLETS_DIR.glob("*.json"):
+        data = json.loads(p.read_text(encoding="utf-8"))
+        cats[data["drug_generic"]] = data.get("category", "")
+    return cats
+
+
+class Retriever:
+    def __init__(self, index: HybridIndex, top_k: int = 8) -> None:
+        self.index = index
+        self.top_k = top_k
+        self.categories = _load_categories()
+
+    def retrieve(self, analysis: RAGQueryAnalysis, top_k: int | None = None) -> list[RetrievedChunk]:
+        k = top_k or self.top_k
+        if analysis.intent in (Intent.UNSAFE, Intent.OUT_OF_SCOPE):
+            return []
+        drugs = [d for d in analysis.drugs if d in self.index.drugs()]
+        if not drugs:
+            if analysis.drugs:  # drug recognised but nothing indexed for it -> nothing to ground on
+                return []
+            hits = self.index.search_with(analysis.dense_query, analysis.sparse_query, top_k=k,
+                                          sections=analysis.sections)
+            return [self._wrap(h) for h in hits]
+        if analysis.intent is Intent.INTERACTION and len(drugs) >= 2:
+            return self._interaction(analysis, drugs, k)
+        if len(drugs) == 1:
+            hits = self.index.search_with(analysis.dense_query, analysis.sparse_query, top_k=k,
+                                          drugs=drugs, sections=analysis.sections)
+            return [self._wrap(h) for h in hits]
+        return self._per_drug(analysis, drugs, k, analysis.sections)
+
+    # ------------------------------------------------------------------ strategies
+    def _per_drug(self, analysis: RAGQueryAnalysis, drugs: list[str], k: int, sections: list[str]) -> list[RetrievedChunk]:
+        """Equal share per drug so every mentioned drug is represented; each search is filtered to ONE drug."""
+        each = max(3, math.ceil(k / len(drugs)))
+        out: list[RetrievedChunk] = []
+        for d in drugs:
+            name = d.replace("_", " ")
+            hits = self.index.search_with(f"{analysis.query} | {name}", f"{analysis.query} {name}",
+                                          top_k=each, drugs=[d], sections=sections)
+            out += [self._wrap(h) for h in hits]
+        return self._interleave(out, drugs)
+
+    def _interaction(self, analysis: RAGQueryAnalysis, drugs: list[str], k: int) -> list[RetrievedChunk]:
+        each = max(3, math.ceil(k / len(drugs)))
+        out: list[RetrievedChunk] = []
+        for d in drugs:
+            others = [o for o in drugs if o != d]
+            terms = self._mention_terms(others)
+            other_names = " ".join(o.replace("_", " ") for o in others)
+            name = d.replace("_", " ")
+
+            def boost(chunk: Chunk, terms: tuple[str, ...] = terms) -> float:
+                b = PRIMARY_SECTION_BOOST if chunk.section == INTERACTION_SECTIONS[0] else 1.0
+                text = normalize_for_match(chunk.text)
+                return b * (CROSS_MENTION_BOOST if any(t in text for t in terms) else 1.0)
+
+            hits = self.index.search_with(
+                dense_query=f"{name} drug interactions with {other_names} concomitant use",
+                sparse_query=f"{analysis.query} {name} {other_names} drug interactions concomitant coadministration "
+                             f"{' '.join(terms)}",
+                top_k=each, drugs=[d], sections=list(INTERACTION_SECTIONS), extra_boost=boost,
+            )
+            out += [self._wrap(h) for h in hits]
+        return self._interleave(out, drugs)
+
+    # ------------------------------------------------------------------ helpers
+    def _mention_terms(self, drugs: list[str]) -> tuple[str, ...]:
+        terms: list[str] = []
+        for d in drugs:
+            terms.append(d.replace("_", " "))
+            terms += [b for b in self.index.resolver.brands_for(d) if b.isascii()]
+            terms += CLASS_TERMS.get(self.categories.get(d, ""), ())
+        return tuple(dict.fromkeys(normalize_for_match(t) for t in terms if len(t) >= 4))
+
+    @staticmethod
+    def _interleave(results: list[RetrievedChunk], drugs: list[str]) -> list[RetrievedChunk]:
+        """Round-robin by drug (each drug's list already best-first) so no drug is crowded out."""
+        buckets = {d: sorted((r for r in results if r.chunk.drug_generic == d), key=lambda r: -r.score) for d in drugs}
+        merged: list[RetrievedChunk] = []
+        while any(buckets.values()):
+            for d in drugs:
+                if buckets[d]:
+                    merged.append(buckets[d].pop(0))
+        return merged
+
+    @staticmethod
+    def _wrap(h: SearchResult) -> RetrievedChunk:
+        return RetrievedChunk(h.chunk, h.score, h.dense_rank, h.sparse_rank)

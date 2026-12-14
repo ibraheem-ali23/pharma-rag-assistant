@@ -15,6 +15,7 @@ class DrugTarget:
     prefer: ProductPref = "rx"  # Rx labels are richer; OTC for drugs mainly sold OTC
     route: str = "ORAL"         # preferred openFDA route
     combo: bool = False         # True if the generic is a fixed-dose combination
+    note: str = ""              # caveat stored on the leaflet (e.g. which strength the label covers)
 
     @property
     def display_name(self) -> str:
@@ -68,7 +69,10 @@ DRUG_CATALOG: tuple[DrugTarget, ...] = (
     DrugTarget("metformin", "metformin hydrochloride", "diabetes"),
     DrugTarget("glimepiride", "glimepiride", "diabetes"),
     DrugTarget("sitagliptin", "sitagliptin", "diabetes"),
-    DrugTarget("insulin_glargine", "insulin glargine", "diabetes_insulin", route="SUBCUTANEOUS"),
+    DrugTarget(
+        "insulin_glargine", "insulin glargine", "diabetes_insulin", route="SUBCUTANEOUS",
+        note="Indexed label is insulin glargine U-300 (300 units/mL, Toujeo-type pens). Lantus and Basaglar are U-100 (100 units/mL); U-300 dosing and pen instructions are not interchangeable unit-for-unit with U-100.",
+    ),
     DrugTarget("insulin_lispro", "insulin lispro", "diabetes_insulin", route="SUBCUTANEOUS"),
     DrugTarget("empagliflozin", "empagliflozin", "diabetes"),
     DrugTarget("dapagliflozin", "dapagliflozin", "diabetes"),

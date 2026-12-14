@@ -76,6 +76,7 @@ BRANDS: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] = (
     ("Amaryl", "أماريل", "glimepiride", "EG/INT", ()),
     ("Januvia", "جانوفيا", "sitagliptin", "EG/INT", ()),
     ("Lantus", "لانتوس", "insulin_glargine", "EG/INT", ()),
+    ("Toujeo", "توجيو", "insulin_glargine", "EG/INT", ()),
     ("Humalog", "هيومالوج", "insulin_lispro", "EG/INT", ()),
     ("Jardiance", "جارديانس", "empagliflozin", "EG/INT", ()),
     ("Forxiga", "فورسيجا", "dapagliflozin", "EG/INT", ("فوركسيجا", "farxiga")),
@@ -217,4 +218,16 @@ GENERIC_SYNONYMS: dict[str, tuple[str, ...]] = {
     "tamsulosin": ("تامسولوسين",),
     "allopurinol": ("ألوبيورينول",),
     "colchicine": ("كولشيسين",),
+}
+
+
+# Brand-specific caveats shown with every answer that mentions the brand: (English, Arabic).
+BRAND_NOTES: dict[str, tuple[str, str]] = {
+    "Lantus": (
+        "Lantus is insulin glargine U-100 (100 units/mL), but the indexed leaflet is for insulin glargine U-300 "
+        "(Toujeo-type). Dosing and pen instructions differ and are not interchangeable unit-for-unit; follow the "
+        "Lantus leaflet and your prescriber for Lantus doses.",
+        "لانتوس هو إنسولين جلارجين بتركيز U-100 (100 وحدة/مل)، بينما النشرة المفهرسة خاصة بتركيز U-300 (مثل توجيو). "
+        "الجرعات وتعليمات القلم مختلفة ولا يمكن التبديل بينهما وحدة بوحدة؛ اتبع نشرة لانتوس وتعليمات الطبيب لجرعات لانتوس.",
+    ),
 }

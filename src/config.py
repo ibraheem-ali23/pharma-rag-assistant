@@ -16,6 +16,8 @@ RAW_CACHE_DIR: Path = DATA_DIR / "raw"
 INDEX_DIR: Path = DATA_DIR / "index"
 BRAND_MAPPING_PATH: Path = DATA_DIR / "brand_mapping.json"
 MODEL_CACHE_DIR: Path = PROJECT_ROOT / ".cache" / "fastembed"
+UPLOADS_DIR: Path = DATA_DIR / "uploads"
+UPLOAD_REGISTRY_PATH: Path = UPLOADS_DIR / "registry.json"
 
 DEFAULT_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
@@ -25,7 +27,8 @@ class Settings:
     """Runtime settings read from the environment (never hardcoded secrets)."""
 
     gemini_api_key: str | None = field(default_factory=lambda: os.getenv("GEMINI_API_KEY") or None)
-    gemini_model: str = field(default_factory=lambda: os.getenv("GEMINI_MODEL", "gemini-2.5-flash"))
+    gemini_model: str = field(default_factory=lambda: os.getenv("GEMINI_MODEL", "gemini-3.5-flash"))
+    gemini_fallback_model: str | None = field(default_factory=lambda: os.getenv("GEMINI_FALLBACK_MODEL") or None)
     openfda_api_key: str | None = field(default_factory=lambda: os.getenv("OPENFDA_API_KEY") or None)
     embedding_model: str = field(
         default_factory=lambda: os.getenv("EMBEDDING_MODEL") or DEFAULT_EMBEDDING_MODEL

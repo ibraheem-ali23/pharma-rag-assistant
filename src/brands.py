@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from src.config import BRAND_MAPPING_PATH, LEAFLETS_DIR
+from src.config import BRAND_MAPPING_PATH, LEAFLETS_DIR, UPLOAD_REGISTRY_PATH
 from src.text_utils import contains_arabic, normalize_for_match
 
 _AR_PREFIXES: tuple[str, ...] = ("وبال", "وال", "بال", "كال", "فال", "لل", "ال", "و", "ب", "ل", "ف", "ك")
@@ -24,6 +24,13 @@ class DrugMention:
     exact: bool
 
 
+@dataclass(frozen=True)
+class BrandNote:
+    brand: str
+    note_en: str
+    note_ar: str
+
+
 def _skeleton(norm_ar: str) -> str:
     """Arabic consonant skeleton: drop long vowels after the first letter (بانادول ≈ بنادول)."""
     return norm_ar[:1] + "".join(c for c in norm_ar[1:] if c not in _AR_WEAK_LETTERS and c != " ")
@@ -38,44 +45,80 @@ def _prefix_variants(token: str) -> list[str]:
 
 
 class BrandResolver:
-    """Maps brand names, generic names and Arabic synonyms to generic leaflet keys."""
+    """Maps brand names, generic names and Arabic synonyms to generic leaflet keys.
 
-    def __init__(self, mapping_path: Path = BRAND_MAPPING_PATH, leaflets_dir: Path = LEAFLETS_DIR) -> None:
+    Sources: openFDA leaflets, data/brand_mapping.json, and the user-upload registry
+    (drugs registered at runtime via `register`).
+    """
+
+    def __init__(
+        self,
+        mapping_path: Path = BRAND_MAPPING_PATH,
+        leaflets_dir: Path = LEAFLETS_DIR,
+        registry_path: Path | None = UPLOAD_REGISTRY_PATH,
+    ) -> None:
         data = json.loads(mapping_path.read_text(encoding="utf-8"))
         self.alias_to_generic: dict[str, str] = {}
         self.generic_to_brands: dict[str, list[str]] = {}
+        self.product_notes: dict[str, str] = {}
+        self._brand_notes: dict[str, BrandNote] = {}  # normalized alias -> note
+        self._ar_skeletons: dict[str, str] = {}
+        self._max_ngram = 1
 
         for p in sorted(leaflets_dir.glob("*.json")):
             leaflet = json.loads(p.read_text(encoding="utf-8"))
             key = leaflet["drug_generic"]
             for name in (key, key.replace("_", " "), leaflet.get("display_name", "")):
                 self._add(name, key)
+            if leaflet.get("product_note"):
+                self.product_notes[key] = leaflet["product_note"]
         for brand in data["brands"]:
             g = brand["generic"]
-            for name in (brand["brand_en"], brand["brand_ar"], *brand.get("aliases", [])):
+            names = (brand["brand_en"], brand["brand_ar"], *brand.get("aliases", []))
+            for name in names:
                 self._add(name, g)
             self.generic_to_brands.setdefault(g, []).extend([brand["brand_en"], brand["brand_ar"]])
+            if brand.get("note_en"):
+                note = BrandNote(brand["brand_en"], brand["note_en"], brand.get("note_ar", brand["note_en"]))
+                for name in names:
+                    self._brand_notes[normalize_for_match(name)] = note
         for g, names in data.get("generic_synonyms", {}).items():
             for name in names:
                 self._add(name, g)
 
-        self._ar_skeletons: dict[str, str] = {
-            _skeleton(a): g for a, g in self.alias_to_generic.items() if contains_arabic(a) and len(_skeleton(a)) >= 4
-        }
-        self._max_ngram = max(len(a.split()) for a in self.alias_to_generic)
+        if registry_path is not None and registry_path.exists():
+            registry = json.loads(registry_path.read_text(encoding="utf-8"))
+            for entry in registry.get("uploads", []):
+                self.register(entry["drug_generic"], entry.get("names", []))
 
     def _add(self, name: str, generic: str) -> None:
         norm = normalize_for_match(name)
-        if norm:
-            self.alias_to_generic.setdefault(norm, generic)
+        if not norm:
+            return
+        self.alias_to_generic.setdefault(norm, generic)
+        if contains_arabic(norm) and len(skel := _skeleton(norm)) >= 4:
+            self._ar_skeletons.setdefault(skel, generic)
+        self._max_ngram = max(self._max_ngram, len(norm.split()))
 
     # ------------------------------------------------------------------ public API
     @property
     def generics(self) -> set[str]:
         return set(self.alias_to_generic.values())
 
+    def register(self, generic: str, names: list[str]) -> None:
+        """Register a (possibly new) drug and its names so it is immediately resolvable."""
+        for name in (generic, generic.replace("_", " "), *names):
+            self._add(name, generic)
+        brands = [n for n in names if normalize_for_match(n) != normalize_for_match(generic)]
+        if brands:
+            existing = self.generic_to_brands.setdefault(generic, [])
+            existing.extend(b for b in brands if b not in existing)
+
     def brands_for(self, generic: str) -> list[str]:
         return list(dict.fromkeys(self.generic_to_brands.get(generic, [])))
+
+    def brand_note(self, mention: DrugMention) -> BrandNote | None:
+        return self._brand_notes.get(mention.alias) or self._brand_notes.get(normalize_for_match(mention.matched_text))
 
     def resolve(self, name: str) -> str | None:
         """Resolve a single brand/generic name (English or Arabic) to its generic key."""
@@ -102,6 +145,8 @@ class BrandResolver:
                     found.append(mention)
                     for j in range(i, i + n):
                         used[j] = True
+        # keep order of appearance in the text
+        found.sort(key=lambda m: tokens.index(m.matched_text.split()[0]) if m.matched_text.split()[0] in tokens else 0)
         unique: dict[str, DrugMention] = {}
         for m in found:
             unique.setdefault(m.generic, m)

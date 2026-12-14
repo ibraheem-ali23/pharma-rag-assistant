@@ -482,6 +482,15 @@
       "brand_ar": "لانتوس",
       "generic": "insulin_glargine",
       "market": "EG/INT",
+      "aliases": [],
+      "note_en": "Lantus is insulin glargine U-100 (100 units/mL), but the indexed leaflet is for insulin glargine U-300 (Toujeo-type). Dosing and pen instructions differ and are not interchangeable unit-for-unit; follow the Lantus leaflet and your prescriber for Lantus doses.",
+      "note_ar": "لانتوس هو إنسولين جلارجين بتركيز U-100 (100 وحدة/مل)، بينما النشرة المفهرسة خاصة بتركيز U-300 (مثل توجيو). الجرعات وتعليمات القلم مختلفة ولا يمكن التبديل بينهما وحدة بوحدة؛ اتبع نشرة لانتوس وتعليمات الطبيب لجرعات لانتوس."
+    },
+    {
+      "brand_en": "Toujeo",
+      "brand_ar": "توجيو",
+      "generic": "insulin_glargine",
+      "market": "EG/INT",
       "aliases": []
     },
     {

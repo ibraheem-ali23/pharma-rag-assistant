@@ -7,7 +7,7 @@ from pathlib import Path
 
 from src.models import SECTION_NAMES, Chunk, Leaflet, SourceType
 
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?;:])\s+(?=[A-Z0-9•(\[\"'؀-ۿ])|\n+")
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?;:؟؛])\s+(?=[A-Z0-9•(\[\"'؀-ۿ])|\n+")
 
 DEFAULT_TARGET_CHARS = 650   # ~130-160 tokens: fits the multilingual MiniLM window
 DEFAULT_OVERLAP_CHARS = 120
@@ -67,6 +67,7 @@ def chunk_leaflet(
     source_file: str,
     brand_names: list[str] | None = None,
     source_type: SourceType | None = None,
+    id_prefix: str = "",
     target_chars: int = DEFAULT_TARGET_CHARS,
     overlap_chars: int = DEFAULT_OVERLAP_CHARS,
 ) -> list[Chunk]:
@@ -78,7 +79,7 @@ def chunk_leaflet(
         for i, piece in enumerate(chunk_text(text, target_chars, overlap_chars)):
             chunks.append(
                 Chunk(
-                    chunk_id=f"{leaflet.drug_generic}::{section}::{i:03d}",
+                    chunk_id=f"{id_prefix}{leaflet.drug_generic}::{section}::{i:03d}",
                     text=piece,
                     drug_generic=leaflet.drug_generic,
                     display_name=leaflet.display_name,
