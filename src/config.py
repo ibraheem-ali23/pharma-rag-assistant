@@ -20,7 +20,6 @@ UPLOADS_DIR: Path = DATA_DIR / "uploads"
 UPLOAD_REGISTRY_PATH: Path = UPLOADS_DIR / "registry.json"
 
 DEFAULT_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
-DEFAULT_API_URL = "http://127.0.0.1:8000"
 
 
 @dataclass(frozen=True)
@@ -34,7 +33,6 @@ class Settings:
     embedding_model: str = field(
         default_factory=lambda: os.getenv("EMBEDDING_MODEL") or DEFAULT_EMBEDDING_MODEL
     )
-    api_url: str = field(default_factory=lambda: (os.getenv("PHARMALENS_API_URL") or DEFAULT_API_URL).rstrip("/"))
 
 
 def get_settings() -> Settings:

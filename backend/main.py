@@ -2,22 +2,24 @@
 
 The hybrid index and RAG engine are loaded ONCE in the lifespan handler and shared by every request.
 Endpoints are plain `def` functions: FastAPI runs them in its threadpool, so blocking work (embeddings,
-Gemini, edge-tts / gTTS) never stalls the event loop.
+Gemini, edge-tts / gTTS) never stalls the event loop. The single-page web app in `frontend/` is served at `/`
+(assets under `/static`), so one server is all the project needs.
 
-Run:  uvicorn backend.main:app --host 127.0.0.1 --port 8000
+Run:  uvicorn backend.main:app --host 127.0.0.1 --port 8000   ->   open http://127.0.0.1:8000
 """
 from __future__ import annotations
 
 import base64
 import logging
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, File, Form, Query, Request, UploadFile
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 
 from backend.schemas import (
     ChatRequest, ChatResponse, CitationOut, DrugsResponse, ErrorResponse, HealthResponse, TTSRequest,
@@ -31,6 +33,9 @@ from src.rag.prompts import section_label
 from src.voice.audio_handler import MAX_AUDIO_BYTES, AudioError
 
 log = logging.getLogger("pharmalens.api")
+
+FRONTEND_DIR: Path = Path(__file__).resolve().parent.parent / "frontend"
+NO_CACHE: dict[str, str] = {"Cache-Control": "no-cache"}
 
 UPLOAD_EXTENSIONS: frozenset[str] = frozenset({".pdf", *IMAGE_MIME})
 
@@ -288,6 +293,20 @@ def create_app(services_factory: Callable[[], Services] = build_services) -> Fas
             pages_ocr=res.pages_ocr,
             seconds=res.seconds,
         )
+
+    if FRONTEND_DIR.is_dir():
+        app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
+
+        @app.middleware("http")
+        async def revalidate_static(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+            response = await call_next(request)
+            if request.url.path.startswith("/static/"):  # always revalidate (cheap 304s), never serve a stale UI
+                response.headers["Cache-Control"] = "no-cache"
+            return response
+
+        @app.get("/", include_in_schema=False)
+        def index() -> FileResponse:
+            return FileResponse(FRONTEND_DIR / "index.html", media_type="text/html", headers=NO_CACHE)
 
     return app
 

@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PharmaLens — Drug Leaflet Intelligence</title>
+  <meta name="description" content="Bilingual (Arabic/English) drug-leaflet assistant with grounded answers, citations and voice.">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    /* apply the saved theme before first paint, so there is no flash of the wrong theme */
+    (function () {
+      try {
+        var saved = localStorage.getItem("pharmalens.theme");
+        var dark = saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+        document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+      } catch (e) { /* storage blocked: keep light */ }
+    })();
+  </script>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230f766e'/%3E%3Cpath d='M11 21.5 21.5 11a4.24 4.24 0 0 0-6-6L5 15.5a4.24 4.24 0 0 0 6 6Z' transform='translate(3 3)' fill='none' stroke='white' stroke-width='2.2'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="/static/styles.css?v=5">
+</head>
+<body>
+  <div class="app" id="app">
+    <!-- ============================================================ top bar -->
+    <header class="topbar">
+      <div class="topbar-start">
+        <button class="icon-btn" id="sidebarToggle" type="button" aria-label="Toggle sidebar" title="Toggle sidebar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+        </button>
+        <a class="brand" href="/" aria-label="PharmaLens home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"/><path d="m8.5 8.5 7 7"/></svg>
+          </span>
+          <span class="brand-text">
+            <span class="brand-name">PharmaLens</span>
+            <span class="brand-tag">Leaflet Intelligence</span>
+          </span>
+        </a>
+      </div>
+      <div class="topbar-end">
+        <button class="status-pill" id="statusPill" type="button" data-state="loading" title="Backend status — click to refresh">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span class="status-text" id="statusText">Connecting…</span>
+        </button>
+        <button class="icon-btn theme-toggle" id="themeToggle" type="button" aria-label="Switch between light and dark mode" title="Light / Dark mode">
+          <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+        <button class="btn btn-primary btn-sm" id="newChatBtn" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <span>New chat</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <!-- ============================================================ sidebar -->
+      <aside class="sidebar" id="sidebar" aria-label="Knowledge base">
+        <section class="panel" aria-labelledby="uploadTitle">
+          <div class="panel-head">
+            <h2 id="uploadTitle">Upload leaflet</h2>
+            <span class="panel-sub" lang="ar" dir="rtl">رفع نشرة دواء</span>
+          </div>
+          <label class="dropzone" id="dropzone" for="fileInput">
+            <input type="file" id="fileInput" accept=".pdf,.png,.jpg,.jpeg,.webp" hidden>
+            <span class="dz-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
+            </span>
+            <span class="dz-title" id="dzTitle">Drop a PDF or photo</span>
+            <span class="dz-sub" id="dzSub">or click to browse · PDF, JPG, PNG, WEBP · max 25 MB</span>
+          </label>
+          <input class="field" id="drugNameInput" type="text" maxlength="120" placeholder="Drug name (optional) · اسم الدواء" dir="auto">
+          <button class="btn btn-primary btn-block" id="uploadBtn" type="button" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+            <span>Index leaflet</span>
+          </button>
+          <div class="upload-progress" id="uploadProgress" hidden>
+            <div class="progress-track"><div class="progress-bar" id="progressBar"></div></div>
+            <div class="progress-label" id="progressLabel">Uploading…</div>
+          </div>
+          <div id="uploadResult" aria-live="polite"></div>
+        </section>
+
+        <section class="panel panel-grow" aria-labelledby="kbTitle">
+          <div class="panel-head">
+            <h2 id="kbTitle">Knowledge base</h2>
+            <span class="count-chip" id="kbCount">—</span>
+          </div>
+          <div class="search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="kbSearch" type="search" placeholder="Search brand or generic · ابحث" autocomplete="off" dir="auto" aria-label="Search drugs">
+          </div>
+          <ul class="drug-list" id="drugList" aria-live="polite"></ul>
+        </section>
+      </aside>
+      <div class="scrim" id="scrim" hidden></div>
+
+      <!-- ============================================================ chat canvas -->
+      <main class="main">
+        <div class="chat-scroll" id="chatScroll">
+          <section class="welcome" id="welcome">
+            <div class="welcome-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"/><path d="m8.5 8.5 7 7"/></svg>
+            </div>
+            <h1 class="welcome-title">Ask anything about your medicines</h1>
+            <p class="welcome-title-ar" lang="ar" dir="rtl">اسأل عن أي دواء — بالعربي أو بالإنجليزي</p>
+            <p class="welcome-sub">Grounded answers from official openFDA leaflets and your own uploads — every claim cited, by text or by voice.</p>
+            <div class="suggestions" id="suggestions"></div>
+          </section>
+          <div class="messages" id="messages" aria-live="polite"></div>
+        </div>
+
+        <!-- ============================================================ composer -->
+        <div class="composer-wrap">
+          <form class="composer" id="composer" autocomplete="off">
+            <div class="composer-input" id="composerInput">
+              <textarea id="queryInput" rows="1" maxlength="2000" dir="auto" placeholder="Ask about a drug… اسأل عن دواء" aria-label="Your question"></textarea>
+              <div class="composer-actions">
+                <button class="mic-btn" id="micBtn" type="button" aria-label="Record a voice question (click, or hold to talk)" title="Click to record · hold to talk">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/></svg>
+                </button>
+                <button class="send-btn" id="sendBtn" type="submit" aria-label="Send" disabled>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="recorder" id="recorder" hidden>
+              <button class="rec-cancel" id="recCancel" type="button" aria-label="Cancel recording" title="Cancel">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
+              <span class="rec-dot" aria-hidden="true"></span>
+              <span class="rec-time" id="recTime">0:00</span>
+              <div class="rec-meter" id="recMeter" aria-hidden="true"></div>
+              <span class="rec-hint" id="recHint">Listening…</span>
+              <button class="rec-stop" id="recStop" type="button" aria-label="Stop and send">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+                <span>Send</span>
+              </button>
+            </div>
+          </form>
+          <div class="composer-foot">
+            <label class="switch" title="Speak every reply aloud automatically">
+              <input type="checkbox" id="autoPlayToggle">
+              <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+              <span>Auto-play voice replies</span>
+            </label>
+            <span class="foot-note">Educational use only — not medical advice · <span lang="ar" dir="rtl">للتوعية فقط</span></span>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <div class="toast-stack" id="toasts" aria-live="assertive"></div>
+  <script src="/static/app.js?v=5"></script>
+</body>
+</html>
