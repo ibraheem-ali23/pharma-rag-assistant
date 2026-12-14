@@ -13,12 +13,13 @@ from backend.schemas import ChatResponse, DrugsResponse, ErrorResponse, HealthRe
 class APIError(RuntimeError):
     """A non-2xx backend response, carrying its friendly bilingual message."""
 
-    def __init__(self, status: int, code: str, message: str, message_ar: str = "") -> None:
+    def __init__(self, status: int, code: str, message: str, message_ar: str = "", transcript: str | None = None) -> None:
         super().__init__(message)
         self.status = status
         self.code = code
         self.message = message
         self.message_ar = message_ar or message
+        self.transcript = transcript  # voice-chat: the question was heard even though answering failed
 
 
 class QuotaExceededError(APIError):
@@ -99,8 +100,9 @@ class PharmaLensAPI:
 def _to_error(resp: httpx.Response) -> APIError:
     try:
         err = ErrorResponse.model_validate(resp.json())
-        code, message, message_ar = err.error, err.message, err.message_ar
+        code, message, message_ar, transcript = err.error, err.message, err.message_ar, err.transcript
     except Exception:  # validation errors (422) and non-JSON bodies
         code, message, message_ar = f"http_{resp.status_code}", f"Request failed (HTTP {resp.status_code}).", ""
+        transcript = None
     cls = QuotaExceededError if resp.status_code == 429 else APIError
-    return cls(resp.status_code, code, message, message_ar)
+    return cls(resp.status_code, code, message, message_ar, transcript)

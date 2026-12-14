@@ -67,10 +67,11 @@ ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
 }
 
 
-def error_response(code: str, detail: str = "") -> JSONResponse:
+def error_response(code: str, detail: str = "", transcript: str | None = None) -> JSONResponse:
     en, ar = MESSAGES[code]
-    body = ErrorResponse(error=code, message=en.format(detail=detail), message_ar=ar.format(detail=detail))
-    return JSONResponse(status_code=STATUS[code], content=body.model_dump())
+    body = ErrorResponse(error=code, message=en.format(detail=detail), message_ar=ar.format(detail=detail),
+                         transcript=transcript)
+    return JSONResponse(status_code=STATUS[code], content=body.model_dump(exclude_none=True))
 
 
 def _register_error_handlers(app: FastAPI) -> None:
@@ -120,6 +121,13 @@ def _raise_for_engine_error(result: RAGResponse) -> None:
         raise LLMQuotaError("engine reported quota exhaustion")
     if result.error:
         raise LLMError(f"engine reported {result.error}")
+
+
+def _engine_error_code(result: RAGResponse) -> str | None:
+    if not result.error:
+        return None
+    log.error("answer generation failed: %s", result.error)
+    return "quota_exhausted" if result.error == "quota_exhausted" else "llm_unavailable"
 
 
 def _speak(services: Services, result: RAGResponse, timings: dict[str, int]) -> str | None:
@@ -213,7 +221,7 @@ def create_app(services_factory: Callable[[], Services] = build_services) -> Fas
         audio: Annotated[UploadFile, File(description="WAV / MP3 / WEBM / OGG recording")],
         session_id: Annotated[str, Form(min_length=1, max_length=128)] = "default",
         include_audio: Annotated[bool, Form()] = True,
-    ) -> VoiceChatResponse:
+    ) -> VoiceChatResponse | JSONResponse:
         t0 = time.perf_counter()
         try:
             data = _read_limited(audio, MAX_AUDIO_BYTES)
@@ -224,7 +232,8 @@ def create_app(services_factory: Callable[[], Services] = build_services) -> Fas
 
         result = services.engine.ask(transcription.text, session_id=session_id)
         timings["rag"] = result.latency_ms
-        _raise_for_engine_error(result)
+        if code := _engine_error_code(result):  # keep what was heard, so the UI can retry it as text
+            return error_response(code, transcript=transcription.text)
         spoken = _speak(services, result, timings) if include_audio else None
         return VoiceChatResponse(**_chat_payload(result, session_id, timings),  # type: ignore[arg-type]
                                  transcript=transcription.text, transcript_language=transcription.language,

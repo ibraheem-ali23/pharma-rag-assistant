@@ -36,12 +36,15 @@ class ScriptedLLM(FakeLLM):
         self.calls = []
         self.transcript = "What are the main side effects of Augmentin?"
         self.fail_with: Exception | None = None
+        self.fail_answer_with: Exception | None = None  # fails only answer generation, not transcription
 
     def _reply(self, system: str, parts: list, schema: dict[str, Any]) -> dict[str, Any]:
         if self.fail_with is not None:
             raise self.fail_with
         if schema is TRANSCRIPTION_SCHEMA:
             return {"transcript": self.transcript, "language": "en", "no_speech": not self.transcript}
+        if self.fail_answer_with is not None:
+            raise self.fail_answer_with
         return {"found": True, "answer": "**Answer** from the leaflet [S1].", "used_sources": ["S1"]}
 
 
@@ -265,6 +268,24 @@ def test_voice_chat_arabic_guardrail_and_no_audio(client: TestClient, llm: Scrip
     assert body["transcript"] == GUARDRAIL_QUERY and body["language"] == "ar"
     assert body["intent"] == "unsafe_diagnosis" and body["audio_mp3_b64"] is None and tts.calls == []
     assert len(llm.calls) == 1  # only the transcription used the LLM
+
+
+@pytest.mark.parametrize("error,status,code", [
+    (LLMError("503 UNAVAILABLE: high demand"), 503, "llm_unavailable"),
+    (LLMQuotaError("per day"), 429, "quota_exhausted"),
+])
+def test_voice_chat_keeps_the_transcript_when_answering_fails(client: TestClient, llm: ScriptedLLM, error: Exception,
+                                                              status: int, code: str) -> None:
+    llm.transcript = "ينفع آخد بروفين مع كونكور؟"
+    llm.fail_answer_with = error
+    resp = client.post("/voice-chat", files={"audio": ("q.wav", wav_bytes(), "audio/wav")})
+    body = assert_friendly_error(resp, status, code)
+    assert body["transcript"] == "ينفع آخد بروفين مع كونكور؟"   # the UI can retry it as text, no re-recording
+
+
+def test_errors_without_transcript_omit_the_field(client: TestClient, llm: ScriptedLLM) -> None:
+    llm.fail_with = LLMQuotaError("per day")
+    assert "transcript" not in client.post("/chat", json={"query": "Panadol dose?"}).json()
 
 
 def test_voice_chat_quota_returns_429(client: TestClient, llm: ScriptedLLM) -> None:

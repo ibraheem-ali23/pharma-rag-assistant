@@ -368,6 +368,55 @@ def test_gemini_retries_short_rate_limit_and_unsupported_thinking(monkeypatch) -
     assert c._thinking_idx["m"] == 1                                # remembered for the next call
 
 
+def _overloaded_503() -> Exception:
+    from google.genai import errors
+    return errors.ServerError(503, {"error": {"code": 503, "status": "UNAVAILABLE",
+                                              "message": "This model is currently experiencing high demand."}})
+
+
+def test_gemini_overloaded_model_hands_over_to_the_fallback(monkeypatch) -> None:
+    c, fake = _client(monkeypatch, {"primary": [_overloaded_503()] * 4, "backup": ['{"ok": true}']},
+                      ["primary", "backup"])
+    assert c.generate_json("sys", ["hi"], {}) == {"ok": True}
+    assert [m for m, _ in fake.calls] == ["primary"] * 4 + ["backup"]
+    assert c.model == "primary"                                    # overload is temporary: primary is not blocked
+
+
+def test_gemini_overload_raises_unavailable_without_a_final_wasted_sleep(monkeypatch) -> None:
+    from src.rag import llm as llm_mod
+    from src.rag.llm import LLMQuotaError, LLMUnavailableError
+
+    c, fake = _client(monkeypatch, {"m": [_overloaded_503()] * 4}, ["m"])
+    sleeps: list[float] = []
+    monkeypatch.setattr(llm_mod.time, "sleep", sleeps.append)
+    with pytest.raises(LLMUnavailableError) as exc:
+        c.generate_json("sys", ["hi"], {})
+    assert not isinstance(exc.value, LLMQuotaError)
+    assert len(fake.calls) == 4 and len(sleeps) == 3               # no sleep after the last attempt
+    assert all(1.0 <= a < b for a, b in zip(sleeps, sleeps[1:]))   # exponential backoff
+
+
+def test_gemini_quota_on_primary_and_overload_on_fallback_is_reported_as_temporary(monkeypatch) -> None:
+    from src.rag.llm import LLMUnavailableError
+
+    c, _ = _client(monkeypatch, {"primary": [_quota_429("24897s")], "backup": [_overloaded_503()] * 4},
+                   ["primary", "backup"])
+    with pytest.raises(LLMUnavailableError):
+        c.generate_json("sys", ["hi"], {})
+
+
+def test_gemini_non_transient_error_is_not_retried(monkeypatch) -> None:
+    from google.genai import errors
+
+    from src.rag.llm import LLMError, LLMUnavailableError
+
+    denied = errors.ClientError(403, {"error": {"code": 403, "message": "API key invalid", "status": "PERMISSION_DENIED"}})
+    c, fake = _client(monkeypatch, {"m": [denied]}, ["m"])
+    with pytest.raises(LLMError) as exc:
+        c.generate_json("sys", ["hi"], {})
+    assert not isinstance(exc.value, LLMUnavailableError) and len(fake.calls) == 1
+
+
 def test_engine_reports_quota_exhaustion(index) -> None:
     from src.rag.llm import LLMQuotaError
 

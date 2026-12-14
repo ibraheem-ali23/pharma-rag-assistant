@@ -15,6 +15,8 @@ class ErrorResponse(BaseModel):
                                    "unsupported_media_type | internal_error")
     message: str
     message_ar: str
+    transcript: str | None = Field(default=None, description="voice-chat only: what was heard before the failure, "
+                                                             "so the question can be retried as text")
 
 
 class HealthResponse(BaseModel):
