@@ -1,0 +1,194 @@
+"""Grounded RAG engine: analyze -> guard -> retrieve (metadata-filtered) -> generate (Gemini) -> verify citations."""
+from __future__ import annotations
+
+import logging
+import re
+import time
+from dataclasses import dataclass, field
+
+from src.indexing.hybrid_index import HybridIndex
+from src.rag.llm import ContentPart, GeminiClient, LLMClient, LLMError, LLMQuotaError
+from src.rag.memory import ConversationMemory, Turn
+from src.rag.prompts import (
+    ANSWER_SCHEMA, DISCLAIMER, EMERGENCY, LANGUAGE_NAMES, NOT_FOUND, OUT_OF_SCOPE, SYSTEM_PROMPT, UNSAFE_REFUSAL,
+    section_label,
+)
+from src.rag.query_analyzer import Intent, QueryAnalyzer, RAGQueryAnalysis
+from src.rag.retriever import RetrievedChunk, Retriever
+
+log = logging.getLogger(__name__)
+EXCERPT_CHARS = 320
+_CITE_RE = re.compile(r"\[(S\d+)\]")
+
+
+@dataclass
+class Citation:
+    source_id: str
+    drug_generic: str
+    display_name: str
+    section: str
+    source_type: str
+    source_file: str
+    chunk_id: str
+    excerpt: str
+
+    def to_dict(self) -> dict[str, str]:
+        return self.__dict__.copy()
+
+
+@dataclass
+class RAGResponse:
+    answer: str
+    language: str
+    intent: str
+    found: bool
+    drugs: list[str] = field(default_factory=list)
+    sections: list[str] = field(default_factory=list)
+    citations: list[Citation] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    carried_over: bool = False
+    disclaimer: str = ""
+    retrieved: list[RetrievedChunk] = field(default_factory=list)
+    latency_ms: int = 0
+    error: str | None = None  # 'quota_exhausted' | 'llm_unavailable'
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "answer": self.answer, "language": self.language, "intent": self.intent, "found": self.found,
+            "drugs": self.drugs, "sections": self.sections, "citations": [c.to_dict() for c in self.citations],
+            "notes": self.notes, "carried_over": self.carried_over, "disclaimer": self.disclaimer,
+            "latency_ms": self.latency_ms, "error": self.error,
+        }
+
+
+class PharmaLensEngine:
+    def __init__(
+        self,
+        index: HybridIndex | None = None,
+        llm: LLMClient | None = None,
+        memory: ConversationMemory | None = None,
+        top_k: int = 8,
+    ) -> None:
+        self.index = index or HybridIndex.load()
+        self.analyzer = QueryAnalyzer(self.index.resolver)
+        self.retriever = Retriever(self.index, top_k=top_k)
+        self.memory = memory or ConversationMemory(max_turns=5)
+        self._llm = llm
+
+    @property
+    def llm(self) -> LLMClient:
+        if self._llm is None:  # created lazily so guardrail-only paths never need an API key
+            self._llm = GeminiClient()
+        return self._llm
+
+    # ------------------------------------------------------------------ public API
+    def ask(self, query: str, session_id: str = "default") -> RAGResponse:
+        t0 = time.perf_counter()
+        analysis = self.analyzer.analyze(query, context_drugs=self.memory.last_drugs(session_id))
+        response = self._respond(analysis, session_id)
+        response.latency_ms = int((time.perf_counter() - t0) * 1000)
+        self.memory.add(session_id, Turn(query, response.answer, tuple(response.drugs), response.intent,
+                                         response.language))
+        return response
+
+    def reset(self, session_id: str = "default") -> None:
+        self.memory.clear(session_id)
+
+    # ------------------------------------------------------------------ pipeline
+    def _respond(self, a: RAGQueryAnalysis, session_id: str) -> RAGResponse:
+        lang = a.language
+        base = dict(language=lang, intent=a.intent.value, drugs=a.drugs, sections=a.sections,
+                    carried_over=a.carried_over, disclaimer=DISCLAIMER[lang])
+
+        if a.intent is Intent.UNSAFE:
+            answer = UNSAFE_REFUSAL[lang] + ("\n\n" + EMERGENCY[lang] if a.red_flag else "")
+            return RAGResponse(answer=answer, found=False, **base)
+        if a.intent is Intent.OUT_OF_SCOPE:
+            return RAGResponse(answer=OUT_OF_SCOPE[lang], found=False, **base)
+
+        notes = self._notes(a)
+        chunks = self.retriever.retrieve(a)
+        if not chunks:
+            return RAGResponse(answer=self._not_found(a), found=False, notes=notes, **base)
+
+        sources = {f"S{i}": c for i, c in enumerate(chunks, 1)}
+        try:
+            result = self.llm.generate_json(
+                SYSTEM_PROMPT.format(language_name=LANGUAGE_NAMES[lang]),
+                self._build_prompt(a, sources, notes, session_id),
+                ANSWER_SCHEMA,
+            )
+        except LLMError as exc:
+            log.error("generation failed: %s", exc)
+            quota = isinstance(exc, LLMQuotaError)
+            msg = {"en": "The answer service has reached its usage limit. Please try again later."
+                         if quota else "The answer service is temporarily unavailable. Please try again.",
+                   "ar": "وصلت خدمة الإجابة إلى حد الاستخدام المسموح. يُرجى المحاولة لاحقًا."
+                         if quota else "خدمة الإجابة غير متاحة مؤقتًا. يُرجى المحاولة مرة أخرى."}[lang]
+            return RAGResponse(answer=msg, found=False, notes=notes, retrieved=chunks,
+                               error="quota_exhausted" if quota else "llm_unavailable", **base)
+
+        answer = str(result.get("answer", "")).strip()
+        cited = [s for s in dict.fromkeys([*result.get("used_sources", []), *_CITE_RE.findall(answer)]) if s in sources]
+        found = bool(result.get("found")) and bool(cited) and bool(answer)
+        if not answer or (result.get("found") and not cited):
+            # Grounding check: an answer claiming facts without any valid source citation is discarded.
+            answer, cited = self._not_found(a), []
+        citations = [self._citation(sid, sources[sid]) for sid in cited]
+        return RAGResponse(answer=answer, found=found, citations=citations, notes=notes, retrieved=chunks, **base)
+
+    def _build_prompt(
+        self, a: RAGQueryAnalysis, sources: dict[str, RetrievedChunk], notes: list[str], session_id: str
+    ) -> list[ContentPart]:
+        lines: list[str] = []
+        history = self.memory.history(session_id)
+        if history:
+            lines.append("RECENT CONVERSATION (for context only, not a source):")
+            for t in history[-3:]:
+                lines.append(f"- User: {t.user}\n  Assistant: {t.answer[:300]}")
+            lines.append("")
+        lines.append(f"USER QUESTION ({LANGUAGE_NAMES[a.language]}): {a.query}")
+        if a.drugs:
+            asked_as = {m.generic: m.matched_text for m in a.mentions}
+            focus = ", ".join(
+                d.replace("_", " ") + (f' (the user wrote "{asked_as[d]}", a brand/name of this drug)'
+                                       if d in asked_as and asked_as[d] != d.replace("_", " ") else "")
+                for d in a.drugs
+            )
+            lines.append(f"DRUGS IN FOCUS: {focus}" + (" (carried over from the previous question)" if a.carried_over else ""))
+        if a.intent is Intent.INTERACTION:
+            lines.append("TASK: The user asks about using these drugs together. Report what each leaflet says about "
+                         "the other drug or its class, and say explicitly if no interaction between them is mentioned.")
+        for n in notes:
+            lines.append(f"PRODUCT NOTE: {n}")
+        lines.append("\nSOURCES:")
+        for sid, rc in sources.items():
+            c = rc.chunk
+            lines.append(f"[{sid}] drug={c.drug_generic} | section={c.section} | source={c.source_type}:{c.source_file}\n"
+                         f"{c.text}\n")
+        return ["\n".join(lines)]
+
+    # ------------------------------------------------------------------ helpers
+    def _notes(self, a: RAGQueryAnalysis) -> list[str]:
+        notes = [n.note_ar if a.language == "ar" else n.note_en for n in a.brand_notes]
+        if not a.brand_notes:  # leaflet-level caveat (e.g. strength of the indexed label)
+            notes += [self.index.resolver.product_notes[d] for d in a.drugs if d in self.index.resolver.product_notes]
+        return notes
+
+    def _not_found(self, a: RAGQueryAnalysis) -> str:
+        names = ", ".join(d.replace("_", " ") for d in a.drugs)
+        drugs = (f" ({names})" if a.language == "ar" else f" for {names}") if names else ""
+        return NOT_FOUND[a.language].format(drugs=drugs)
+
+    @staticmethod
+    def _citation(sid: str, rc: RetrievedChunk) -> Citation:
+        c = rc.chunk
+        excerpt = c.text if len(c.text) <= EXCERPT_CHARS else c.text[:EXCERPT_CHARS].rsplit(" ", 1)[0] + " …"
+        return Citation(sid, c.drug_generic, c.display_name, c.section, c.source_type, c.source_file, c.chunk_id, excerpt)
+
+    @staticmethod
+    def format_citations(response: RAGResponse) -> str:
+        return "\n".join(
+            f"[{c.source_id}] {c.display_name} — {section_label(c.section, response.language)} ({c.source_type})"
+            for c in response.citations
+        )
