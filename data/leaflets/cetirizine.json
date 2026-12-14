@@ -1,0 +1,28 @@
+{
+  "drug_generic": "cetirizine",
+  "display_name": "Cetirizine Hydrochloride",
+  "category": "allergy",
+  "source_type": "openFDA",
+  "source_url": "https://api.fda.gov/drug/label.json?search=set_id:06cdcbe0-6c7c-4b91-8158-08ef2e0876dc",
+  "set_id": "06cdcbe0-6c7c-4b91-8158-08ef2e0876dc",
+  "label_id": "836319e1-8b7b-46a4-8303-5d241c6dcb98",
+  "effective_time": "20251008",
+  "product_type": "HUMAN OTC DRUG",
+  "route": [
+    "ORAL"
+  ],
+  "fda_generic_name": "CETIRIZINE HYDROCHLORIDE",
+  "us_brand_names": [
+    "Cetirizine Hydrochloride"
+  ],
+  "sections": {
+    "indications_and_usage": "Uses reduces hives and relieves itching due to hives (urticaria). This product will not prevent hives or an allergic skin reaction from occurring.\n\nPurpose: Purpose Antihistamine",
+    "dosage_and_administration": "Directions use with a dosing cup adults and children 6 years and over 1 teaspoonful (5 mL) or 2 teaspoonfuls (10 mL) once daily depending upon severity of symptoms; do not take more than 2 teaspoonfuls (10 mL) in 24 hours. adults 65 years and over 1 teaspoonful (5 mL) once daily; do not take more than 1 teaspoonful (5 mL) in 24 hours. children under 6 years of age ask a doctor consumers with liver or kidney disease ask a doctor",
+    "contraindications": "Do not use ■ to prevent hives from any known cause such as: foods insect stings medicines latex or rubber gloves because this product will not stop hives from occurring. Avoiding the cause of your hives is the only way to prevent them. Hives can sometimes be serious. If you do not know the cause of your hives, see your doctor for a medical exam. Your doctor may be able to help you find a cause. ■ if you have ever had an allergic reaction to this product or any of its ingredients or to an antihistamine containing hydroxyzine.",
+    "warnings_and_precautions": "Warnings Severe Allergy Warning: Get emergency help immediately if you have hives along with any of the following symptoms: trouble swallowing dizziness or loss of consciousness swelling of tongue swelling in or around mouth trouble speaking drooling wheezing or problems breathing These symptoms may be signs of anaphylactic shock. This condition can be life threatening if not treated by a health professional immediately. Symptoms of anaphylactic shock may occur when hives first appear or up to a few hours later. Not a Substitute for Epinephrine . If your doctor has prescribed an epinephrine injector for \"anaphylaxis\" or severe allergy symptoms that could occur with your hives, never use this product as a substitute for the epinephrine injector. If you have been prescribed an epinephrine injector, you should carry it with you at all times. Do not use ■ to prevent hives from any known cause such as: foods insect stings medicines latex or rubber gloves because this product will not stop hives from occurring. Avoiding the cause of your hives is the only way to prevent them. Hives can sometimes be serious. If you do not know the cause of your hives, see your doctor for a medical exam. Your doctor may be able to help you find a cause. ■ if you have ever had an allergic reaction to this product or any of its ingredients or to an antihistamine containing hydroxyzine. Ask a doctor before use if you have liver or kidney disease. Your doctor should determine if you need a different dose. hives that are an unusual color, look bruised or blistered hives that do not itch Ask a doctor or pharmacist before use if you are taking tranquilizers or sedatives. When using this product drowsiness may occur avoid alcoholic drinks alcohol, sedatives, and tranquilizers may increase drowsiness be careful when driving a motor vehicle or operating machinery Stop use and ask a doctor if an allergic reaction to this product occurs. Seek medical help right away. symptoms do not improve after 3 days of treatment the hives have lasted more than 6 weeks If pregnant or breast-feeding : if breast-feeding: not recommended if pregnant: ask a health professional before use. Keep out of reach of children. In case of overdose, get medical help or contact a Poison Control Center right away toll-free number 1-800-222-1222.\n\nAsk a doctor before use if you have liver or kidney disease. Your doctor should determine if you need a different dose. hives that are an unusual color, look bruised or blistered hives that do not itch\n\nWhen using this product drowsiness may occur avoid alcoholic drinks alcohol, sedatives, and tranquilizers may increase drowsiness be careful when driving a motor vehicle or operating machinery\n\nStop use and ask a doctor if an allergic reaction to this product occurs. Seek medical help right away. symptoms do not improve after 3 days of treatment the hives have lasted more than 6 weeks\n\nKeep out of reach of children. In case of overdose, get medical help or contact a Poison Control Center right away toll-free number 1-800-222-1222.",
+    "drug_interactions": "Ask a doctor or pharmacist before use if you are taking tranquilizers or sedatives.",
+    "adverse_reactions": "",
+    "pregnancy_and_lactation": "If pregnant or breast-feeding : if breast-feeding: not recommended if pregnant: ask a health professional before use.",
+    "storage_and_handling": "Other information Store between 20 to 25oC (68 to 77oF) or store refrigerated, 2 to 8oC (36 to 46oF)"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "drug_generic": "diphenhydramine",
+  "display_name": "Diphenhydramine Hydrochloride",
+  "category": "allergy",
+  "source_type": "openFDA",
+  "source_url": "https://api.fda.gov/drug/label.json?search=set_id:048cfa3a-4519-400d-a5ab-ce05c9cc4ec8",
+  "set_id": "048cfa3a-4519-400d-a5ab-ce05c9cc4ec8",
+  "label_id": "aaacc536-192d-4c02-81da-19075d37ef9f",
+  "effective_time": "20261124",
+  "product_type": "HUMAN OTC DRUG",
+  "route": [
+    "ORAL"
+  ],
+  "fda_generic_name": "DIPHENHYDRAMINE HYDROCHLORIDE",
+  "us_brand_names": [
+    "Nighttime Sleep Aid"
+  ],
+  "sections": {
+    "indications_and_usage": "Uses ▪ for the relief of occasional sleeplessness ▪ reduces time to fall asleep if you have difficulty falling asleep\n\nPurpose: Purpose Nighttime sleep-aid",
+    "dosage_and_administration": "Directions ▪ take only one dose per day (24 hours) ▪ only use the dose cup provided adults & children 12 yrs & over 30 mL at bed time if needed or as directed by a doctor children under 12 yrs do not use",
+    "contraindications": "Do not use ▪ for children under 12 years of age ▪ with any other product containing diphenhydramine, even one used on skin",
+    "warnings_and_precautions": "Warnings Do not use ▪ for children under 12 years of age ▪ with any other product containing diphenhydramine, even one used on skin Ask a doctor before use if you have ▪ a breathing problem such as emphysema or chronic bronchitis ▪ glaucoma ▪ difficulty in urination due to enlargement of the prostate gland Ask a doctor or pharmacist before use if you are taking sedatives or tranquilizers When using this product ▪ avoid alcoholic beverages Stop use and ask a doctor if sleeplessness persists continuously for more than 2 weeks. Insomnia may be a symptom of a serious underlying medical illness. If pregnant or breast-feeding , ask a health professional before use. Keep out of reach of children. In case of overdose, get medical help or contact a Poison Control Center right away at 1-800-222-1222\n\nAsk a doctor before use if you have ▪ a breathing problem such as emphysema or chronic bronchitis ▪ glaucoma ▪ difficulty in urination due to enlargement of the prostate gland\n\nWhen using this product ▪ avoid alcoholic beverages\n\nStop use and ask a doctor if sleeplessness persists continuously for more than 2 weeks. Insomnia may be a symptom of a serious underlying medical illness.\n\nKeep out of reach of children. In case of overdose, get medical help or contact a Poison Control Center right away at 1-800-222-1222",
+    "drug_interactions": "Ask a doctor or pharmacist before use if you are taking sedatives or tranquilizers",
+    "adverse_reactions": "",
+    "pregnancy_and_lactation": "If pregnant or breast-feeding , ask a health professional before use.",
+    "storage_and_handling": "Other information\n• each 30 mL dose cup contains: potassium 5 mg; sodium 10 mg\n• store at room temperature"
+  }
+}

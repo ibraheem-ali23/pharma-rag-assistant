@@ -1,0 +1,28 @@
+{
+  "drug_generic": "loperamide",
+  "display_name": "Loperamide Hydrochloride",
+  "category": "gastrointestinal",
+  "source_type": "openFDA",
+  "source_url": "https://api.fda.gov/drug/label.json?search=set_id:06a0530b-b06a-466b-b366-82a2a9f7c05c",
+  "set_id": "06a0530b-b06a-466b-b366-82a2a9f7c05c",
+  "label_id": "939d0efe-c660-4d28-b89f-cc837cda05c6",
+  "effective_time": "20261028",
+  "product_type": "HUMAN OTC DRUG",
+  "route": [
+    "ORAL"
+  ],
+  "fda_generic_name": "LOPERAMIDE HYDROCHLORIDE",
+  "us_brand_names": [
+    "Anti Diarrheal"
+  ],
+  "sections": {
+    "indications_and_usage": "Use controls symptoms of diarrhea, including Travelers’ Diarrhea\n\nPurpose: Purpose Anti-diarrheal",
+    "dosage_and_administration": "Directions\n• drink plenty of clear fluids to help prevent dehydration caused by diarrhea\n• find right dose on chart. If possible, use weight to dose; otherwise, use age. adults and children 12 years and over 2 caplets after the first loose stool; 1 caplet after each subsequent loose stool; but no more than 4 caplets in 24 hours children 9-11 years (60-95 lbs) 1 caplet after the first loose stool; 1/2 caplet after each subsequent loose stool; but no more than 3 caplets in 24 hours children 6-8 years (48-59 lbs) 1 caplet after the first loose stool; 1/2 caplet after each subsequent loose stool; but no more than 2 caplets in 24 hours children 2-5 years (34 to 47 lbs) ask a doctor children under 2 years (up to 33 lbs) do not use",
+    "contraindications": "Do not use if you have bloody or black stool",
+    "warnings_and_precautions": "Warnings Allergy alert: Do not use if you have ever had a rash or other allergic reaction to loperamide HCl Heart alert: Taking more than directed can cause serious heart problems or death Do not use if you have bloody or black stool Ask a doctor before use if you have\n• fever\n• mucus in the stool\n• a history of liver disease\n• a history of abnormal heart rhythm Ask a doctor or pharmacist before use if you are taking a prescription drug. Loperamide may interact with certain prescription drugs. When using this product tiredness, drowsiness or dizziness may occur. Be careful when driving or operating machinery. Stop use and ask a doctor if\n• symptoms get worse\n• diarrhea lasts for more than 2 days\n• you get abdominal swelling or bulging. These may be signs of a serious condition. If pregnant or breast-feeding, ask a health professional before use. Keep out of reach of children. In case of overdose, get medical help or contact a Poison Control Center right away (1-800-222-1222).\n\nAsk a doctor before use if you have\n• fever\n• mucus in the stool\n• a history of liver disease\n• a history of abnormal heart rhythm\n\nWhen using this product tiredness, drowsiness or dizziness may occur. Be careful when driving or operating machinery.\n\nStop use and ask a doctor if\n• symptoms get worse\n• diarrhea lasts for more than 2 days\n• you get abdominal swelling or bulging. These may be signs of a serious condition.\n\nKeep out of reach of children. In case of overdose, get medical help or contact a Poison Control Center right away (1-800-222-1222).",
+    "drug_interactions": "Ask a doctor or pharmacist before use if you are taking a prescription drug. Loperamide may interact with certain prescription drugs.",
+    "adverse_reactions": "",
+    "pregnancy_and_lactation": "If pregnant or breast-feeding, ask a health professional before use.",
+    "storage_and_handling": "Other information\n• store at 20°-25°C (68°-77°F)\n• see end panel for lot number and expiration date"
+  }
+}

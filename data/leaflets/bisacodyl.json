@@ -1,0 +1,28 @@
+{
+  "drug_generic": "bisacodyl",
+  "display_name": "Bisacodyl",
+  "category": "gastrointestinal",
+  "source_type": "openFDA",
+  "source_url": "https://api.fda.gov/drug/label.json?search=set_id:04279d2b-2bb7-4d74-86a4-476b5c08aa05",
+  "set_id": "04279d2b-2bb7-4d74-86a4-476b5c08aa05",
+  "label_id": "454125bc-e0d7-43e4-835b-657f647653a4",
+  "effective_time": "20260618",
+  "product_type": "HUMAN OTC DRUG",
+  "route": [
+    "ORAL"
+  ],
+  "fda_generic_name": "BISACODYL",
+  "us_brand_names": [
+    "Laxative"
+  ],
+  "sections": {
+    "indications_and_usage": "Uses for relief of occasional constipation and irregularity this product generally produces bowel movement in 6 to 12 hours\n\nPurpose: Purpose Stimulant laxative",
+    "dosage_and_administration": "Directions do not take more than directed take with a glass of water adults and children 12 years and over take 1 to 3 tablets in a single daily dose children 6 to under 12 years take 1 tablet in a single daily dose children under 6 years ask a doctor",
+    "contraindications": "Do not use if you cannot swallow without chewing.",
+    "warnings_and_precautions": "Warnings Do not use if you cannot swallow without chewing. Ask a doctor before use if you have stomach pain, nausea or vomiting a sudden change in bowel habits that lasts more than 2 weeks When using this product do not chew or crush tablet(s) do not use within 1 hour after taking an antacid or milk it may cause stomach discomfort, faintness, and cramps Stop use and ask a doctor if you have rectal bleeding or fail to have a bowel movement after use of a laxative. These could be signs of a serious condition. you need to use a laxative for more than 1 week If pregnant or breast-feeding, ask a health professional before use. Keep out of reach of children. In case of overdose, get medical help or contact a Poison Control Center right away.\n\nAsk a doctor before use if you have stomach pain, nausea or vomiting a sudden change in bowel habits that lasts more than 2 weeks\n\nWhen using this product do not chew or crush tablet(s) do not use within 1 hour after taking an antacid or milk it may cause stomach discomfort, faintness, and cramps\n\nStop use and ask a doctor if you have rectal bleeding or fail to have a bowel movement after use of a laxative. These could be signs of a serious condition. you need to use a laxative for more than 1 week\n\nKeep out of reach of children. In case of overdose, get medical help or contact a Poison Control Center right away.",
+    "drug_interactions": "",
+    "adverse_reactions": "",
+    "pregnancy_and_lactation": "If pregnant or breast-feeding, ask a health professional before use.",
+    "storage_and_handling": "Other information TAMPER EVIDENT: DO NOT USE IF OUTER PACKAGE IS OPENED OR BLISTER IS TORN OR BROKEN store at 25°C (77°F); excursions permitted between 15°-30°C (59°-86°F) avoid excessive humidity see end flap for expiration date and lot number"
+  }
+}

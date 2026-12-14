@@ -1,0 +1,1143 @@
+{
+  "version": 1,
+  "description": "Brand (Arabic/English) -> generic leaflet key in data/leaflets/. generic_synonyms holds Arabic/INN names for generics.",
+  "brands": [
+    {
+      "brand_en": "Panadol",
+      "brand_ar": "بانادول",
+      "generic": "acetaminophen",
+      "market": "EG/INT",
+      "aliases": [
+        "بنادول",
+        "panadol extra"
+      ]
+    },
+    {
+      "brand_en": "Abimol",
+      "brand_ar": "أبيمول",
+      "generic": "acetaminophen",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Cetal",
+      "brand_ar": "سيتال",
+      "generic": "acetaminophen",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Adol",
+      "brand_ar": "أدول",
+      "generic": "acetaminophen",
+      "market": "MENA",
+      "aliases": []
+    },
+    {
+      "brand_en": "Tylenol",
+      "brand_ar": "تايلينول",
+      "generic": "acetaminophen",
+      "market": "INT",
+      "aliases": [
+        "تيلينول"
+      ]
+    },
+    {
+      "brand_en": "Brufen",
+      "brand_ar": "بروفين",
+      "generic": "ibuprofen",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Advil",
+      "brand_ar": "أدفيل",
+      "generic": "ibuprofen",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Nurofen",
+      "brand_ar": "نيوروفين",
+      "generic": "ibuprofen",
+      "market": "INT",
+      "aliases": [
+        "نوروفين"
+      ]
+    },
+    {
+      "brand_en": "Cataflam",
+      "brand_ar": "كتافلام",
+      "generic": "diclofenac",
+      "market": "EG/INT",
+      "aliases": [
+        "كاتافلام"
+      ]
+    },
+    {
+      "brand_en": "Voltaren",
+      "brand_ar": "فولتارين",
+      "generic": "diclofenac",
+      "market": "EG/INT",
+      "aliases": [
+        "فولتارين"
+      ]
+    },
+    {
+      "brand_en": "Olfen",
+      "brand_ar": "أولفين",
+      "generic": "diclofenac",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Aspocid",
+      "brand_ar": "أسبوسيد",
+      "generic": "aspirin",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Bayer Aspirin",
+      "brand_ar": "أسبرين باير",
+      "generic": "aspirin",
+      "market": "INT",
+      "aliases": [
+        "aspirin protect",
+        "أسبرين بروتكت"
+      ]
+    },
+    {
+      "brand_en": "Naprosyn",
+      "brand_ar": "نابروسين",
+      "generic": "naproxen",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Celebrex",
+      "brand_ar": "سيليبريكس",
+      "generic": "celecoxib",
+      "market": "EG/INT",
+      "aliases": [
+        "سيلبريكس"
+      ]
+    },
+    {
+      "brand_en": "Mobic",
+      "brand_ar": "موبيك",
+      "generic": "meloxicam",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Tramal",
+      "brand_ar": "ترامال",
+      "generic": "tramadol",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Amoxil",
+      "brand_ar": "أموكسيل",
+      "generic": "amoxicillin",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "E-Mox",
+      "brand_ar": "إي موكس",
+      "generic": "amoxicillin",
+      "market": "EG",
+      "aliases": [
+        "emox",
+        "ايموكس"
+      ]
+    },
+    {
+      "brand_en": "Augmentin",
+      "brand_ar": "أوجمنتين",
+      "generic": "amoxicillin_clavulanate",
+      "market": "EG/INT",
+      "aliases": [
+        "أوغمنتين",
+        "اوجمنتين"
+      ]
+    },
+    {
+      "brand_en": "Hibiotic",
+      "brand_ar": "هاي بيوتك",
+      "generic": "amoxicillin_clavulanate",
+      "market": "EG",
+      "aliases": [
+        "هايبيوتك"
+      ]
+    },
+    {
+      "brand_en": "Megamox",
+      "brand_ar": "ميجاموكس",
+      "generic": "amoxicillin_clavulanate",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Zithromax",
+      "brand_ar": "زيثروماكس",
+      "generic": "azithromycin",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Xithrone",
+      "brand_ar": "زيثرون",
+      "generic": "azithromycin",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Ciprobay",
+      "brand_ar": "سيبروباي",
+      "generic": "ciprofloxacin",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Cipro",
+      "brand_ar": "سيبرو",
+      "generic": "ciprofloxacin",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Tavanic",
+      "brand_ar": "تافانيك",
+      "generic": "levofloxacin",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Vibramycin",
+      "brand_ar": "فيبراميسين",
+      "generic": "doxycycline",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Keflex",
+      "brand_ar": "كيفلكس",
+      "generic": "cephalexin",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Ceporex",
+      "brand_ar": "سيبوريكس",
+      "generic": "cephalexin",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Zinnat",
+      "brand_ar": "زينات",
+      "generic": "cefuroxime",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Klacid",
+      "brand_ar": "كلاسيد",
+      "generic": "clarithromycin",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Flagyl",
+      "brand_ar": "فلاجيل",
+      "generic": "metronidazole",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Macrofuran",
+      "brand_ar": "ماكروفيوران",
+      "generic": "nitrofurantoin",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Macrobid",
+      "brand_ar": "ماكروبيد",
+      "generic": "nitrofurantoin",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Septrin",
+      "brand_ar": "سبترين",
+      "generic": "sulfamethoxazole_trimethoprim",
+      "market": "EG/INT",
+      "aliases": [
+        "سيبترين"
+      ]
+    },
+    {
+      "brand_en": "Bactrim",
+      "brand_ar": "باكتريم",
+      "generic": "sulfamethoxazole_trimethoprim",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Dalacin C",
+      "brand_ar": "دالاسين سي",
+      "generic": "clindamycin",
+      "market": "EG/INT",
+      "aliases": [
+        "dalacin",
+        "دالاسين"
+      ]
+    },
+    {
+      "brand_en": "Concor",
+      "brand_ar": "كونكور",
+      "generic": "bisoprolol",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Norvasc",
+      "brand_ar": "نورفاسك",
+      "generic": "amlodipine",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Lipitor",
+      "brand_ar": "ليبيتور",
+      "generic": "atorvastatin",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Ator",
+      "brand_ar": "أتور",
+      "generic": "atorvastatin",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Crestor",
+      "brand_ar": "كريستور",
+      "generic": "rosuvastatin",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Zocor",
+      "brand_ar": "زوكور",
+      "generic": "simvastatin",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Zestril",
+      "brand_ar": "زستريل",
+      "generic": "lisinopril",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Ezapril",
+      "brand_ar": "إيزابريل",
+      "generic": "enalapril",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Renitec",
+      "brand_ar": "رينيتك",
+      "generic": "enalapril",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Cozaar",
+      "brand_ar": "كوزار",
+      "generic": "losartan",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Diovan",
+      "brand_ar": "ديوفان",
+      "generic": "valsartan",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Tareg",
+      "brand_ar": "تاريج",
+      "generic": "valsartan",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Betaloc",
+      "brand_ar": "بيتالوك",
+      "generic": "metoprolol",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Lopressor",
+      "brand_ar": "لوبريسور",
+      "generic": "metoprolol",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Dilatrend",
+      "brand_ar": "ديلاتريند",
+      "generic": "carvedilol",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Esidrex",
+      "brand_ar": "إيزيدريكس",
+      "generic": "hydrochlorothiazide",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Lasix",
+      "brand_ar": "لازكس",
+      "generic": "furosemide",
+      "market": "EG/INT",
+      "aliases": [
+        "لازيكس"
+      ]
+    },
+    {
+      "brand_en": "Aldactone",
+      "brand_ar": "ألداكتون",
+      "generic": "spironolactone",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Plavix",
+      "brand_ar": "بلافيكس",
+      "generic": "clopidogrel",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Marevan",
+      "brand_ar": "ماريفان",
+      "generic": "warfarin",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Coumadin",
+      "brand_ar": "كومادين",
+      "generic": "warfarin",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Glucophage",
+      "brand_ar": "جلوكوفاج",
+      "generic": "metformin",
+      "market": "EG/INT",
+      "aliases": [
+        "جلوكوفاچ",
+        "glucophage xr"
+      ]
+    },
+    {
+      "brand_en": "Cidophage",
+      "brand_ar": "سيدوفاج",
+      "generic": "metformin",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Amaryl",
+      "brand_ar": "أماريل",
+      "generic": "glimepiride",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Januvia",
+      "brand_ar": "جانوفيا",
+      "generic": "sitagliptin",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Lantus",
+      "brand_ar": "لانتوس",
+      "generic": "insulin_glargine",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Humalog",
+      "brand_ar": "هيومالوج",
+      "generic": "insulin_lispro",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Jardiance",
+      "brand_ar": "جارديانس",
+      "generic": "empagliflozin",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Forxiga",
+      "brand_ar": "فورسيجا",
+      "generic": "dapagliflozin",
+      "market": "EG/INT",
+      "aliases": [
+        "فوركسيجا",
+        "farxiga"
+      ]
+    },
+    {
+      "brand_en": "Actos",
+      "brand_ar": "أكتوس",
+      "generic": "pioglitazone",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Losec",
+      "brand_ar": "لوسك",
+      "generic": "omeprazole",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Gasec",
+      "brand_ar": "جاسك",
+      "generic": "omeprazole",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Prilosec",
+      "brand_ar": "بريلوسك",
+      "generic": "omeprazole",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Nexium",
+      "brand_ar": "نيكسيوم",
+      "generic": "esomeprazole",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Controloc",
+      "brand_ar": "كونترولوك",
+      "generic": "pantoprazole",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Protonix",
+      "brand_ar": "بروتونيكس",
+      "generic": "pantoprazole",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Lanzor",
+      "brand_ar": "لانزور",
+      "generic": "lansoprazole",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Prevacid",
+      "brand_ar": "بريفاسيد",
+      "generic": "lansoprazole",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Antodine",
+      "brand_ar": "أنتودين",
+      "generic": "famotidine",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Pepcid",
+      "brand_ar": "بيبسيد",
+      "generic": "famotidine",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Primperan",
+      "brand_ar": "بريمبران",
+      "generic": "metoclopramide",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Zofran",
+      "brand_ar": "زوفران",
+      "generic": "ondansetron",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Danset",
+      "brand_ar": "دانسيت",
+      "generic": "ondansetron",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Imodium",
+      "brand_ar": "إيموديوم",
+      "generic": "loperamide",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Dulcolax",
+      "brand_ar": "دولكولاكس",
+      "generic": "bisacodyl",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Bisadyl",
+      "brand_ar": "بيسادايل",
+      "generic": "bisacodyl",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Duphalac",
+      "brand_ar": "دوفالاك",
+      "generic": "lactulose",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Zyrtec",
+      "brand_ar": "زيرتك",
+      "generic": "cetirizine",
+      "market": "EG/INT",
+      "aliases": [
+        "زيرتيك"
+      ]
+    },
+    {
+      "brand_en": "Histazine",
+      "brand_ar": "هيستازين",
+      "generic": "cetirizine",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Claritine",
+      "brand_ar": "كلاريتين",
+      "generic": "loratadine",
+      "market": "EG/INT",
+      "aliases": [
+        "claritin"
+      ]
+    },
+    {
+      "brand_en": "Aerius",
+      "brand_ar": "إيريوس",
+      "generic": "desloratadine",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Telfast",
+      "brand_ar": "تلفاست",
+      "generic": "fexofenadine",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Allegra",
+      "brand_ar": "أليجرا",
+      "generic": "fexofenadine",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Singulair",
+      "brand_ar": "سينجولير",
+      "generic": "montelukast",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Montiget",
+      "brand_ar": "مونتيجيت",
+      "generic": "montelukast",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Ventolin",
+      "brand_ar": "فنتولين",
+      "generic": "albuterol",
+      "market": "EG/INT",
+      "aliases": [
+        "فينتولين"
+      ]
+    },
+    {
+      "brand_en": "Farcolin",
+      "brand_ar": "فاركولين",
+      "generic": "albuterol",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Pulmicort",
+      "brand_ar": "بلميكورت",
+      "generic": "budesonide",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Flixotide",
+      "brand_ar": "فليكسوتايد",
+      "generic": "fluticasone",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Benadryl",
+      "brand_ar": "بينادريل",
+      "generic": "diphenhydramine",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Atrovent",
+      "brand_ar": "أتروفنت",
+      "generic": "ipratropium",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Folicap",
+      "brand_ar": "فوليكاب",
+      "generic": "folic_acid",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Drisdol",
+      "brand_ar": "دريسدول",
+      "generic": "ergocalciferol",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Venofer",
+      "brand_ar": "فينوفير",
+      "generic": "iron_sucrose",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "C-Retard",
+      "brand_ar": "سي ريتارد",
+      "generic": "ascorbic_acid",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Slow-K",
+      "brand_ar": "سلو كيه",
+      "generic": "potassium_chloride",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Nascobal",
+      "brand_ar": "ناسكوبال",
+      "generic": "cyanocobalamin",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Eltroxin",
+      "brand_ar": "إلتروكسين",
+      "generic": "levothyroxine",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Euthyrox",
+      "brand_ar": "يوثيروكس",
+      "generic": "levothyroxine",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Synthroid",
+      "brand_ar": "سينثرويد",
+      "generic": "levothyroxine",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Solupred",
+      "brand_ar": "سولوبريد",
+      "generic": "prednisolone",
+      "market": "EG",
+      "aliases": []
+    },
+    {
+      "brand_en": "Decadron",
+      "brand_ar": "ديكادرون",
+      "generic": "dexamethasone",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Diflucan",
+      "brand_ar": "ديفلوكان",
+      "generic": "fluconazole",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Zovirax",
+      "brand_ar": "زوفيراكس",
+      "generic": "acyclovir",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Viagra",
+      "brand_ar": "فياجرا",
+      "generic": "sildenafil",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Omnic",
+      "brand_ar": "أومنيك",
+      "generic": "tamsulosin",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Flomax",
+      "brand_ar": "فلوماكس",
+      "generic": "tamsulosin",
+      "market": "INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Zyloric",
+      "brand_ar": "زيلوريك",
+      "generic": "allopurinol",
+      "market": "EG/INT",
+      "aliases": []
+    },
+    {
+      "brand_en": "Colcrys",
+      "brand_ar": "كولكريس",
+      "generic": "colchicine",
+      "market": "INT",
+      "aliases": []
+    }
+  ],
+  "generic_synonyms": {
+    "acetaminophen": [
+      "paracetamol",
+      "باراسيتامول",
+      "براسيتامول",
+      "أسيتامينوفين"
+    ],
+    "ibuprofen": [
+      "ايبوبروفين",
+      "إيبوبروفين"
+    ],
+    "diclofenac": [
+      "ديكلوفيناك"
+    ],
+    "aspirin": [
+      "acetylsalicylic acid",
+      "أسبرين",
+      "اسبرين"
+    ],
+    "naproxen": [
+      "نابروكسين"
+    ],
+    "celecoxib": [
+      "سيليكوكسيب"
+    ],
+    "meloxicam": [
+      "ميلوكسيكام"
+    ],
+    "tramadol": [
+      "ترامادول"
+    ],
+    "amoxicillin": [
+      "أموكسيسيلين",
+      "اموكسيسيلين"
+    ],
+    "amoxicillin_clavulanate": [
+      "co-amoxiclav",
+      "amoxiclav",
+      "أموكسيسيلين كلافولانيك"
+    ],
+    "azithromycin": [
+      "أزيثروميسين"
+    ],
+    "ciprofloxacin": [
+      "سيبروفلوكساسين"
+    ],
+    "levofloxacin": [
+      "ليفوفلوكساسين"
+    ],
+    "doxycycline": [
+      "دوكسيسيكلين"
+    ],
+    "cephalexin": [
+      "cefalexin",
+      "سيفالكسين"
+    ],
+    "cefuroxime": [
+      "سيفوروكسيم"
+    ],
+    "clarithromycin": [
+      "كلاريثروميسين"
+    ],
+    "metronidazole": [
+      "ميترونيدازول"
+    ],
+    "nitrofurantoin": [
+      "نيتروفيورانتوين"
+    ],
+    "sulfamethoxazole_trimethoprim": [
+      "co-trimoxazole",
+      "cotrimoxazole",
+      "كوتريموكسازول"
+    ],
+    "clindamycin": [
+      "كليندامايسين"
+    ],
+    "bisoprolol": [
+      "بيسوبرولول"
+    ],
+    "amlodipine": [
+      "أملوديبين"
+    ],
+    "atorvastatin": [
+      "أتورفاستاتين"
+    ],
+    "rosuvastatin": [
+      "روسوفاستاتين"
+    ],
+    "simvastatin": [
+      "سيمفاستاتين"
+    ],
+    "lisinopril": [
+      "ليزينوبريل"
+    ],
+    "enalapril": [
+      "إنالابريل"
+    ],
+    "losartan": [
+      "لوسارتان"
+    ],
+    "valsartan": [
+      "فالسارتان"
+    ],
+    "metoprolol": [
+      "ميتوبرولول"
+    ],
+    "carvedilol": [
+      "كارفيديلول"
+    ],
+    "hydrochlorothiazide": [
+      "hctz",
+      "هيدروكلوروثيازيد"
+    ],
+    "furosemide": [
+      "frusemide",
+      "فيوروسيميد",
+      "فوروسيميد"
+    ],
+    "spironolactone": [
+      "سبيرونولاكتون"
+    ],
+    "clopidogrel": [
+      "كلوبيدوجريل"
+    ],
+    "warfarin": [
+      "وارفارين"
+    ],
+    "metformin": [
+      "ميتفورمين"
+    ],
+    "glimepiride": [
+      "جليمبيريد"
+    ],
+    "sitagliptin": [
+      "سيتاجليبتين"
+    ],
+    "insulin_glargine": [
+      "insulin glargine",
+      "إنسولين جلارجين",
+      "انسولين جلارجين"
+    ],
+    "insulin_lispro": [
+      "insulin lispro",
+      "إنسولين ليسبرو",
+      "انسولين ليسبرو"
+    ],
+    "empagliflozin": [
+      "إمباجليفلوزين"
+    ],
+    "dapagliflozin": [
+      "داباجليفلوزين"
+    ],
+    "pioglitazone": [
+      "بيوجليتازون"
+    ],
+    "omeprazole": [
+      "أوميبرازول"
+    ],
+    "esomeprazole": [
+      "إيسوميبرازول"
+    ],
+    "pantoprazole": [
+      "بانتوبرازول"
+    ],
+    "lansoprazole": [
+      "لانسوبرازول"
+    ],
+    "famotidine": [
+      "فاموتيدين"
+    ],
+    "metoclopramide": [
+      "ميتوكلوبراميد"
+    ],
+    "ondansetron": [
+      "أوندانسيترون"
+    ],
+    "loperamide": [
+      "لوبيراميد"
+    ],
+    "bisacodyl": [
+      "بيساكوديل"
+    ],
+    "lactulose": [
+      "لاكتولوز"
+    ],
+    "cetirizine": [
+      "سيتريزين"
+    ],
+    "loratadine": [
+      "لوراتادين"
+    ],
+    "desloratadine": [
+      "ديسلوراتادين"
+    ],
+    "fexofenadine": [
+      "فيكسوفينادين"
+    ],
+    "montelukast": [
+      "مونتيلوكاست"
+    ],
+    "albuterol": [
+      "salbutamol",
+      "سالبوتامول",
+      "ألبوتيرول"
+    ],
+    "budesonide": [
+      "بوديسونيد"
+    ],
+    "fluticasone": [
+      "فلوتيكازون"
+    ],
+    "diphenhydramine": [
+      "ديفينهيدرامين"
+    ],
+    "ipratropium": [
+      "إبراتروبيوم"
+    ],
+    "cyanocobalamin": [
+      "vitamin b12",
+      "فيتامين ب12",
+      "فيتامين ب ١٢",
+      "سيانوكوبالامين"
+    ],
+    "folic_acid": [
+      "folate",
+      "حمض الفوليك",
+      "فوليك أسيد"
+    ],
+    "ergocalciferol": [
+      "vitamin d2",
+      "فيتامين د2",
+      "إرجوكالسيفيرول"
+    ],
+    "iron_sucrose": [
+      "حديد سكروز"
+    ],
+    "ascorbic_acid": [
+      "vitamin c",
+      "فيتامين سي",
+      "فيتامين ج"
+    ],
+    "potassium_chloride": [
+      "كلوريد البوتاسيوم"
+    ],
+    "levothyroxine": [
+      "thyroxine",
+      "ليفوثيروكسين",
+      "ثيروكسين"
+    ],
+    "prednisolone": [
+      "بريدنيزولون"
+    ],
+    "dexamethasone": [
+      "ديكساميثازون"
+    ],
+    "fluconazole": [
+      "فلوكونازول"
+    ],
+    "acyclovir": [
+      "aciclovir",
+      "أسيكلوفير"
+    ],
+    "sildenafil": [
+      "سيلدينافيل"
+    ],
+    "tamsulosin": [
+      "تامسولوسين"
+    ],
+    "allopurinol": [
+      "ألوبيورينول"
+    ],
+    "colchicine": [
+      "كولشيسين"
+    ]
+  }
+}

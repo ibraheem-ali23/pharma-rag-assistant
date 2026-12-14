@@ -1,0 +1,28 @@
+{
+  "drug_generic": "fexofenadine",
+  "display_name": "Fexofenadine Hydrochloride",
+  "category": "allergy",
+  "source_type": "openFDA",
+  "source_url": "https://api.fda.gov/drug/label.json?search=set_id:04c75e93-b1f4-2546-e063-6394a90af0e1",
+  "set_id": "04c75e93-b1f4-2546-e063-6394a90af0e1",
+  "label_id": "56ad235b-e925-56d9-e063-6394a90a1dca",
+  "effective_time": "20260715",
+  "product_type": "HUMAN OTC DRUG",
+  "route": [
+    "ORAL"
+  ],
+  "fda_generic_name": "FEXOFENADINE HYDROCHLORIDE 180 MG",
+  "us_brand_names": [
+    "Curist Hives Relief"
+  ],
+  "sections": {
+    "indications_and_usage": "Uses reduces hives and relieves itching due to hives (urticaria). This product will not prevent hives or an allergic skin reaction from occurring.\n\nPurpose: Purpose Antihistamine",
+    "dosage_and_administration": "Directions adults and children 12 years of age and over take one 180 mg tablet with water once a day; do not take more than 1 tablet in 24 hours children under 12 years of age do not use adults 65 years of age and older ask a doctor consumers with kidney disease ask a doctor",
+    "contraindications": "Do not use to prevent hives from any known cause such as: foods insect stings medicines latex or rubber gloves because this product will not stop hives from occuring. Avoiding the cause of your hives is the only way to prevent them. Hives can sometimes be serious. If you do not know the cause of your hives, see your doctor for a medical exam. Your doctor may be able to help you find a cause. If you have ever had an allergic reaction to this product or any of its ingredients",
+    "warnings_and_precautions": "Warnings Severe Allergy Warning: Get emergency help immediately if you have hives along with any of the following symptoms: trouble swallowing dizziness or loss of consciousness swelling of tongue swelling in or around mouth trouble speaking drooling wheezing or problems breathing These symptoms may be signs of anaphylactic shock. This condition can be life threatening if not treated by a health professional immediately . Symptoms of anaphylactic shock may occur when hives first appear or up to a few hours later. Not a Substitue for Epinephrine. If your doctor has prescribed an epinephrine injector for \"anaphylaxis\" or severe allergy symptoms that could occur with your hives, never use this product as a substitute for the epinephrine injector. If you have been prescribed an epinephrine injector, you should carry it with you at all times. Do not use to prevent hives from any known cause such as: foods insect stings medicines latex or rubber gloves because this product will not stop hives from occuring. Avoiding the cause of your hives is the only way to prevent them. Hives can sometimes be serious. If you do not know the cause of your hives, see your doctor for a medical exam. Your doctor may be able to help you find a cause. If you have ever had an allergic reaction to this product or any of its ingredients Ask a doctor before use if you have kidney disease. Your doctor should determine if you need a different dose. hives that are an unusual color, look bruised or blistered hives that do not itch When using this product do not take more than directed do not take at the same time as aluminum or magnesium antacids do not take with fruit juices (see Directions) Stop use and ask a doctor if an allergic reaction to this product occurs. Seek medical help right away. symptoms do not improve after 3 days of treatment the hives have lasted more than 6 weeks If pregnant or breast-feeding, ask a health professional before use. Keep out of reach of children. In case of overdose, get medical help or contact a Poison Control Center right away.\n\nAsk a doctor before use if you have kidney disease. Your doctor should determine if you need a different dose. hives that are an unusual color, look bruised or blistered hives that do not itch\n\nWhen using this product do not take more than directed do not take at the same time as aluminum or magnesium antacids do not take with fruit juices (see Directions)\n\nStop use and ask a doctor if an allergic reaction to this product occurs. Seek medical help right away. symptoms do not improve after 3 days of treatment the hives have lasted more than 6 weeks\n\nKeep out of reach of children. In case of overdose, get medical help or contact a Poison Control Center right away.",
+    "drug_interactions": "",
+    "adverse_reactions": "",
+    "pregnancy_and_lactation": "If pregnant or breast-feeding, ask a health professional before use.",
+    "storage_and_handling": "Other information each tablet contains: sodium 8.2 mg store between 20o and 25oC (68o and 77oF) protect from excessive moisture this product meets the requirements of USP Dissolution Test 2"
+  }
+}

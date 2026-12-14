@@ -1,0 +1,28 @@
+{
+  "drug_generic": "loratadine",
+  "display_name": "Loratadine",
+  "category": "allergy",
+  "source_type": "openFDA",
+  "source_url": "https://api.fda.gov/drug/label.json?search=set_id:0038bc38-c205-4d8d-ab78-1abbcd76829e",
+  "set_id": "0038bc38-c205-4d8d-ab78-1abbcd76829e",
+  "label_id": "4fd50f17-7237-4659-bad6-a9e6189fa37c",
+  "effective_time": "20260225",
+  "product_type": "HUMAN OTC DRUG",
+  "route": [
+    "ORAL"
+  ],
+  "fda_generic_name": "LORATADINE",
+  "us_brand_names": [
+    "Allergy Relief"
+  ],
+  "sections": {
+    "indications_and_usage": "Uses temporarily relieves these symptoms due to hay fever or other upper respiratory allergies:\n• runny nose\n• itchy, watery eyes\n• sneezing\n• itching of the nose or throat\n\nPurpose: Purpose Antihistamine",
+    "dosage_and_administration": "Directions adults and children 6 years and over 1 tablet daily; not more than 1 tablet in 24 hours children under 6 years of age ask a doctor consumers with liver or kidney disease ask a doctor",
+    "contraindications": "Do not use if you have ever had an allergic reaction to this product or any of its ingredients",
+    "warnings_and_precautions": "Warnings Do not use if you have ever had an allergic reaction to this product or any of its ingredients Ask a doctor before use if you have liver or kidney disease. Your doctor should determine if you need a different dose. When using this product do not take more than directed. Taking more than directed may cause drowsiness. Stop use and ask a doctor if an allergic reaction to this product occurs. Seek medical help right away. If pregnant or breast-feeding, ask a health professional before use. Keep out of reach of children. In case of overdose, get medical help or contact a Poison Control Center right away. (1-800-222-1222)\n\nAsk a doctor before use if you have liver or kidney disease. Your doctor should determine if you need a different dose.\n\nWhen using this product do not take more than directed. Taking more than directed may cause drowsiness.\n\nStop use and ask a doctor if an allergic reaction to this product occurs. Seek medical help right away.\n\nKeep out of reach of children. In case of overdose, get medical help or contact a Poison Control Center right away. (1-800-222-1222)",
+    "drug_interactions": "",
+    "adverse_reactions": "",
+    "pregnancy_and_lactation": "If pregnant or breast-feeding, ask a health professional before use.",
+    "storage_and_handling": "Other information\n• do not use if printed foil under cap is broken or missing\n• store between 20 ° to 25 ° C (68 ° to 77 ° F)"
+  }
+}
