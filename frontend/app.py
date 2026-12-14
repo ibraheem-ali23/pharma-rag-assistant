@@ -22,7 +22,8 @@ if str(ROOT) not in sys.path:  # `streamlit run` puts only frontend/ on sys.path
 from backend.schemas import ChatResponse, CitationOut, HealthResponse, UploadResponse  # noqa: E402
 from frontend.api_client import APIError, PharmaLensAPI, QuotaExceededError  # noqa: E402
 from frontend.formatting import (  # noqa: E402
-    QUICK_TESTS, UPLOAD_TYPES, audio_fingerprint, badges_row_html, citation_card_html, direction_for, upload_mime,
+    QUICK_TESTS, UPLOAD_TYPES, answer_html, audio_fingerprint, badges_row_html, citation_card_html, direction_for,
+    error_card_html, upload_mime,
 )
 from frontend.styles import CSS  # noqa: E402
 from src.config import get_settings  # noqa: E402
@@ -30,6 +31,9 @@ from src.config import get_settings  # noqa: E402
 st.set_page_config(page_title="PharmaLens · Drug Leaflet Assistant", page_icon="💊", layout="wide",
                    initial_sidebar_state="expanded")
 st.markdown(CSS, unsafe_allow_html=True)
+
+USER_AVATAR = ":material/person:"
+BOT_AVATAR = ":material/medication:"
 
 
 # ----------------------------------------------------------------------------- state & backend access
@@ -100,32 +104,38 @@ def _assistant_message(resp: ChatResponse, voice: bool) -> dict[str, Any]:
     }
 
 
-def _error_message(exc: APIError) -> dict[str, Any]:
-    if isinstance(exc, QuotaExceededError):
+def _error_message(exc: APIError, retry_query: str | None, heard: str | None = None) -> dict[str, Any]:
+    quota = isinstance(exc, QuotaExceededError)
+    if quota:
         st.session_state.quota_hit = True
-    return {"role": "assistant", "kind": "quota" if isinstance(exc, QuotaExceededError) else "error",
-            "content": exc.message, "content_ar": exc.message_ar}
+    return {"role": "assistant", "kind": "quota" if quota else "error", "content": exc.message,
+            "content_ar": exc.message_ar, "heard": heard, "retry_query": None if quota else retry_query}
+
+
+def _user_bubble(text: str, key: str, language: str | None = None, voice: bool = False) -> None:
+    with st.container(key=f"row-user-{key}"):
+        with st.chat_message("user", avatar=USER_AVATAR):
+            with st.container(key=f"msg-{direction_for(text, language)}-{key}"):
+                st.markdown((":material/mic: " if voice else "") + text)
 
 
 def run_text_query(query: str) -> None:
     ss = st.session_state
     ss.messages.append({"role": "user", "content": query, "language": None})
-    with st.chat_message("user", avatar="🧑"):
-        with st.container(key=f"msg-{direction_for(query)}-live"):
-            st.markdown(query)
+    _user_bubble(query, "live")
     with st.spinner("Searching the leaflets… · جارٍ البحث في النشرات…"):
         try:
             ss.messages.append(_assistant_message(get_api().chat(query, ss.session_id, ss.tts_enabled), False))
             ss.quota_hit = False
         except APIError as exc:
-            ss.messages.append(_error_message(exc))
+            ss.messages.append(_error_message(exc, retry_query=query))
     st.rerun()
 
 
 def run_voice_query(audio: bytes, mime: str) -> None:
     ss = st.session_state
     ext = {"audio/wav": "wav", "audio/webm": "webm", "audio/ogg": "ogg", "audio/mpeg": "mp3"}.get(mime, "wav")
-    with st.spinner("Transcribing and answering… · جارٍ التفريغ الصوتي والإجابة…"):
+    with st.spinner("Listening and answering… · جارٍ الاستماع والإجابة…"):
         try:
             resp = get_api().voice_chat(audio, ss.session_id, f"question.{ext}", mime, ss.tts_enabled)
             ss.messages.append({"role": "user", "content": resp.transcript, "language": resp.transcript_language,
@@ -133,68 +143,108 @@ def run_voice_query(audio: bytes, mime: str) -> None:
             ss.messages.append(_assistant_message(resp, True))
             ss.quota_hit = False
         except APIError as exc:
-            ss.messages.append({"role": "user", "content": "🎙️ …", "language": None, "voice": True})
-            ss.messages.append(_error_message(exc))
+            # the backend returns the transcript when only the answer step failed: retry it as text, no re-recording
+            ss.messages.append({"role": "user", "content": exc.transcript or "Voice question · سؤال صوتي",
+                                "language": None, "voice": True})
+            ss.messages.append(_error_message(exc, retry_query=exc.transcript, heard=exc.transcript))
     st.rerun()
 
 
-# ----------------------------------------------------------------------------- rendering
+# ----------------------------------------------------------------------------- rendering: conversation
 
-def render_message(msg: dict[str, Any], i: int) -> None:
-    if msg["role"] == "user":
-        with st.chat_message("user", avatar="🧑"):
-            with st.container(key=f"msg-{direction_for(msg['content'], msg.get('language'))}-{i}"):
-                st.markdown(("🎙️ " if msg.get("voice") else "") + msg["content"])
-        return
+def render_assistant(msg: dict[str, Any], i: int, is_last: bool) -> None:
+    with st.container(key=f"row-assistant-{i}"):
+        with st.chat_message("assistant", avatar=BOT_AVATAR):
+            if msg["kind"] != "answer":
+                st.markdown(error_card_html(msg["kind"], msg["content"], msg["content_ar"], msg.get("heard")),
+                            unsafe_allow_html=True)
+                if is_last and msg.get("retry_query"):
+                    st.button("Retry · إعادة المحاولة", key=f"retry_{i}", icon=":material/refresh:",
+                              on_click=queue_query, args=(msg["retry_query"],))
+                return
 
-    with st.chat_message("assistant", avatar="💊"):
-        if msg["kind"] != "answer":
-            show = st.warning if msg["kind"] == "quota" else st.error
-            show(msg["content"], icon="⏳" if msg["kind"] == "quota" else "⚠️")
-            with st.container(key=f"msg-rtl-err-{i}"):
-                st.markdown(msg["content_ar"])
-            return
-
-        with st.container(key=f"msg-{direction_for(msg['content'], msg['language'])}-{i}"):
-            st.markdown(msg["content"])
-            for note in msg["notes"]:
-                st.info(note, icon="ℹ️")
-        st.markdown(badges_row_html(msg["intent"], msg["language"], msg["latency_ms"], msg["drugs"], msg["voice"]),
-                    unsafe_allow_html=True)
-        if msg.get("audio"):
-            st.audio(msg["audio"], format="audio/mpeg", autoplay=msg.get("fresh", False))
-            msg["fresh"] = False  # autoplay only once, never again on later reruns
-        if msg["citations"]:
-            title = f"📚 Sources & Citations · المصادر ({len(msg['citations'])})"
-            with st.expander(title, expanded=False):
-                cards = "".join(citation_card_html(CitationOut(**c)) for c in msg["citations"])
-                st.markdown(cards, unsafe_allow_html=True)
-        if msg["disclaimer"]:
-            st.caption(msg["disclaimer"])
+            with st.container(key=f"msg-{direction_for(msg['content'], msg['language'])}-{i}"):
+                st.markdown(answer_html(msg["content"]), unsafe_allow_html=True)
+                for note in msg["notes"]:
+                    st.markdown(f'<div class="pl-note">{html.escape(note)}</div>', unsafe_allow_html=True)
+            st.markdown(badges_row_html(msg["intent"], msg["language"], msg["latency_ms"], msg["drugs"],
+                                        msg["voice"]), unsafe_allow_html=True)
+            if msg.get("audio"):
+                st.audio(msg["audio"], format="audio/mpeg", autoplay=msg.get("fresh", False))
+                msg["fresh"] = False  # autoplay only once, never again on later reruns
+            if msg["citations"]:
+                with st.expander(f"Sources & Citations · المصادر ({len(msg['citations'])})",
+                                 icon=":material/menu_book:"):
+                    cards = "".join(citation_card_html(CitationOut(**c)) for c in msg["citations"])
+                    st.markdown(cards, unsafe_allow_html=True)
+            if msg["disclaimer"]:
+                st.markdown(f'<div class="pl-disclaimer" dir="{direction_for(msg["disclaimer"])}">'
+                            f'{html.escape(msg["disclaimer"])}</div>', unsafe_allow_html=True)
 
 
-def render_header() -> None:
+def render_topbar(health: HealthResponse | None) -> None:
+    if health:
+        stats = (f'<span class="pl-stat online">Online</span>'
+                 f'<span class="pl-stat"><b>{health.drugs_indexed:,}</b> drugs</span>'
+                 f'<span class="pl-stat"><b>{health.total_chunks:,}</b> chunks</span>'
+                 f'<span class="pl-stat">{html.escape(health.model)}</span>')
+    else:
+        stats = '<span class="pl-stat offline">Backend offline</span>'
     st.markdown(
-        '<div class="pl-hero"><h1>💊 PharmaLens</h1>'
-        '<p>Drug Leaflet Intelligence Assistant · <span class="pl-ar">مساعد نشرات الأدوية الذكي</span></p>'
-        '<p style="font-size:.82rem;opacity:.85">Answers grounded in official openFDA leaflets and your uploaded '
-        "leaflets, with citations — Arabic & English, text or voice.</p></div>",
+        '<div class="pl-topbar"><div class="pl-brand"><div class="pl-logo">Rx</div><div>'
+        '<div class="pl-brand-name">PharmaLens</div>'
+        '<div class="pl-brand-sub">Drug Leaflet Intelligence Assistant · <span class="ar">مساعد نشرات الأدوية</span>'
+        f'</div></div></div><div class="pl-stats">{stats}</div></div>',
         unsafe_allow_html=True,
     )
 
+
+def render_welcome() -> None:
+    st.markdown(
+        '<div class="pl-welcome"><h2>Ask about any medicine</h2>'
+        "<p>Dose, side effects, interactions, pregnancy and storage — answered from official leaflets.</p>"
+        '<p class="ar" dir="rtl">اسأل عن أي دواء بالعربية أو الإنجليزية، كتابةً أو بالصوت.</p></div>'
+        '<div class="pl-features">'
+        '<div class="pl-feature"><div class="pl-feature-i">✓</div><div class="pl-feature-t">Grounded & cited</div>'
+        '<div class="pl-feature-d">Every answer links to the exact openFDA or uploaded leaflet section.</div></div>'
+        '<div class="pl-feature"><div class="pl-feature-i">ع</div><div class="pl-feature-t">Arabic & English</div>'
+        '<div class="pl-feature-d">Egyptian brand names, colloquial Arabic, voice in and spoken replies.</div></div>'
+        '<div class="pl-feature"><div class="pl-feature-i">!</div><div class="pl-feature-t">Safety first</div>'
+        '<div class="pl-feature-d">No diagnosis or prescribing — symptom questions are redirected safely.</div></div>'
+        '</div><div class="pl-section-label">Try a question</div>',
+        unsafe_allow_html=True,
+    )
+    cols = st.columns(2)
+    for n, test in enumerate(QUICK_TESTS):
+        cols[n % 2].button(test.query, key=f"suggest_{n}", icon=f":material/{test.icon}:", help=test.label,
+                           on_click=queue_query, args=(test.query,), width="stretch")
+
+
+def render_composer() -> Any:
+    with st.container(key="composer"):
+        voice_col, toggle_col = st.columns([3, 2], vertical_alignment="center")
+        with voice_col:
+            recording = st.audio_input("Ask by Voice / اسأل بالصوت", key="voice_input")
+        with toggle_col:
+            st.toggle("Auto-Play Voice Reply (TTS)", key="tts_enabled",
+                      help="Speak each answer aloud (Arabic: Salma, English: Aria).")
+    return recording
+
+
+# ----------------------------------------------------------------------------- rendering: sidebar
 
 def render_upload_card(res: dict[str, Any]) -> None:
     up = UploadResponse(**res)
     name, key = html.escape(up.display_name), html.escape(up.drug_generic)
     if up.duplicate_skipped:
-        body = (f"<b>Already indexed</b> — {name} (<code>{key}</code>).<br>"
-                "Duplicate skipped, no new chunks added.")
+        body = (f"<b>Already indexed</b> · {name} (<code>{key}</code>)<br>"
+                "<span class='meta'>Duplicate skipped — no new chunks.</span>")
     else:
-        body = (f"<b>✅ Indexed {name}</b> (<code>{key}</code>)"
-                f"{' · new drug' if up.is_new_drug else ''}<br>"
-                f"Sections: <b>{len(up.sections_extracted)}</b>/8 · Chunks added: <b>{up.chunks_added}</b><br>"
-                f"<span class='pl-status'>{', '.join(s.replace('_', ' ') for s in up.sections_extracted)}</span><br>"
-                f"<span class='pl-status'>{up.method} · {up.pages_total} page(s) · {up.seconds:.1f}s</span>")
+        sections = ", ".join(s.replace("_", " ") for s in up.sections_extracted)
+        body = (f"<b>Indexed {name}</b> (<code>{key}</code>){' · new drug' if up.is_new_drug else ''}<br>"
+                f"<b>{len(up.sections_extracted)}</b>/8 sections · <b>{up.chunks_added}</b> chunks added<br>"
+                f"<span class='meta'>{html.escape(sections)}</span><br>"
+                f"<span class='meta'>{html.escape(up.method)} · {up.pages_total} page(s) · {up.seconds:.1f}s</span>")
     st.markdown(f'<div class="pl-upload-card{" dup" if up.duplicate_skipped else ""}">{body}</div>',
                 unsafe_allow_html=True)
 
@@ -202,25 +252,23 @@ def render_upload_card(res: dict[str, Any]) -> None:
 def render_sidebar(health: HealthResponse | None) -> None:
     ss = st.session_state
     with st.sidebar:
-        st.markdown("### 💊 PharmaLens")
-        if health:
-            st.markdown(f'<div class="pl-status"><span class="pl-dot"></span>Backend online · model '
-                        f'<code>{health.model}</code></div>', unsafe_allow_html=True)
-        else:
-            st.error("Backend offline", icon="🔌")
-        st.button("🧹 Clear chat · مسح المحادثة", on_click=clear_chat, width="stretch")
+        st.markdown('<div class="pl-side-brand"><div class="pl-logo">Rx</div><b>PharmaLens</b></div>',
+                    unsafe_allow_html=True)
+        st.button("Clear chat · مسح المحادثة", on_click=clear_chat, icon=":material/delete_sweep:", width="stretch")
 
-        st.markdown("#### 🎯 Viva demo quick tests")
-        for n, (label, query) in enumerate(QUICK_TESTS):
-            st.button(label, key=f"quick_{n}", help=query, on_click=queue_query, args=(query,),
-                      width="stretch")
+        st.markdown('<div class="pl-section-label">Viva demo scenarios</div>', unsafe_allow_html=True)
+        for n, test in enumerate(QUICK_TESTS):
+            st.button(test.label, key=f"quick_{n}", icon=f":material/{test.icon}:", help=test.query,
+                      on_click=queue_query, args=(test.query,), width="stretch")
 
-        st.markdown("#### 📤 Upload new drug leaflet")
+        st.markdown('<div class="pl-section-label">Upload new drug leaflet</div>', unsafe_allow_html=True)
         with st.form("upload_form", clear_on_submit=True, border=False):
-            file = st.file_uploader("Leaflet (PDF / photo)", type=list(UPLOAD_TYPES),
+            file = st.file_uploader("Leaflet (PDF / photo)", type=list(UPLOAD_TYPES), label_visibility="collapsed",
                                     help="PDF text is parsed directly; scans and photos are read with Gemini Vision.")
-            drug_name = st.text_input("Drug name (optional)", placeholder="e.g. Duspatalin / دوسباتالين")
-            submitted = st.form_submit_button("Index leaflet", type="primary", width="stretch")
+            drug_name = st.text_input("Drug name (optional)", placeholder="Drug name (optional) · اسم الدواء",
+                                      label_visibility="collapsed")
+            submitted = st.form_submit_button("Index leaflet", type="primary", icon=":material/upload_file:",
+                                              width="stretch")
         if submitted and file is not None:
             with st.spinner(f"Indexing {file.name}…"):
                 try:
@@ -235,25 +283,28 @@ def render_sidebar(health: HealthResponse | None) -> None:
         if ss.last_upload:
             render_upload_card(ss.last_upload)
 
-        st.markdown("#### 📚 Knowledge base")
+        st.markdown('<div class="pl-section-label">Knowledge base</div>', unsafe_allow_html=True)
         if health:
-            c1, c2 = st.columns(2)
-            c1.metric("Drugs", f"{health.drugs_indexed:,}")
-            c2.metric("Chunks", f"{health.total_chunks:,}")
             uploads = health.source_types.get("user_upload", 0)
-            st.caption(f"openFDA chunks: {health.source_types.get('openFDA', 0):,} · uploaded: {uploads:,}")
-        search = st.text_input("Search drugs · ابحث عن دواء", placeholder="Panadol, بروفين, metformin…")
+            st.markdown(
+                f'<div class="pl-kb"><div class="pl-kb-tile"><div class="pl-kb-num">{health.drugs_indexed:,}</div>'
+                f'<div class="pl-kb-lbl">Drugs</div></div><div class="pl-kb-tile"><div class="pl-kb-num">'
+                f'{health.total_chunks:,}</div><div class="pl-kb-lbl">Chunks</div></div></div>'
+                f'<div class="pl-kb-meta">openFDA {health.source_types.get("openFDA", 0):,} · uploaded {uploads:,} · '
+                f'{html.escape(health.model)}</div>', unsafe_allow_html=True)
+        search = st.text_input("Search drugs", placeholder="Search: Panadol, بروفين, metformin…",
+                               label_visibility="collapsed")
         drugs = fetch_drugs(get_settings().api_url, search.strip())
         if drugs:
             rows = [{
                 "Drug": d["display_name"],
-                "Brands": ", ".join(d["brand_names_en"][:4]),
-                "الأسماء التجارية": "، ".join(d["brand_names_ar"][:3]),
-                "Source": "Uploaded Leaflet" if d["source_type"] == "user_upload" else
-                          ("openFDA + upload" if d["has_uploads"] else "openFDA"),
+                "Brands": ", ".join(d["brand_names_en"][:3]),
+                "عربي": "، ".join(d["brand_names_ar"][:2]),
+                "Source": "Uploaded" if d["source_type"] == "user_upload" else
+                          ("openFDA+" if d["has_uploads"] else "openFDA"),
             } for d in drugs]
-            st.dataframe(rows, hide_index=True, width="stretch", height=260)
-            st.caption(f"{len(drugs)} drug(s) shown")
+            st.dataframe(rows, hide_index=True, width="stretch", height=240)
+            st.caption(f"{len(drugs)} drug(s)")
         elif health:
             st.caption("No matching drug.")
         st.markdown('<div class="pl-footer">Educational tool — not a substitute for a pharmacist or physician.<br>'
@@ -267,35 +318,32 @@ def main() -> None:
     ss = st.session_state
     health = fetch_health(get_settings().api_url)
     render_sidebar(health)
-    render_header()
+    render_topbar(health)
 
     if health is None:
         st.error(f"The PharmaLens backend is not reachable at {get_settings().api_url}. Start it with run.bat "
-                 "(Windows) or ./run.sh, then reload this page.", icon="🔌")
-        if st.button("Retry"):
+                 "(Windows) or ./run.sh, then reload this page.", icon=":material/power_off:")
+        if st.button("Retry connection", icon=":material/refresh:"):
             refresh_knowledge_base()
             st.rerun()
         return
 
     if ss.quota_hit:
-        st.warning("**Daily AI quota reached.** The free Gemini quota for today is used up, so new answers, voice "
-                   "transcription and photo OCR are paused. Safety checks, the drug list and PDF-text uploads still "
-                   "work.  \n**تم الوصول إلى الحد اليومي للذكاء الاصطناعي** — يُرجى المحاولة لاحقًا.", icon="⏳")
-
-    voice_col, toggle_col = st.columns([3, 2], vertical_alignment="center")
-    with voice_col:
-        recording = st.audio_input("Ask by Voice / اسأل بالصوت", key="voice_input")
-    with toggle_col:
-        st.toggle("Auto-Play Voice Reply (TTS)", key="tts_enabled",
-                  help="Speak each answer aloud (Arabic: Salma, English: Aria).")
+        st.markdown('<div class="pl-banner"><b>Daily AI quota reached.</b> New answers, voice transcription and photo '
+                    "OCR are paused until the free Gemini quota resets; safety checks, the drug list and PDF-text "
+                    'uploads still work. <span dir="rtl">تم الوصول إلى الحد اليومي — يُرجى المحاولة لاحقًا.</span></div>',
+                    unsafe_allow_html=True)
 
     if not ss.messages:
-        st.markdown("##### 👋 Ask about any indexed medicine — dose, side effects, interactions, pregnancy, storage.")
-        st.caption("اسأل عن أي دواء: الجرعة، الآثار الجانبية، التداخلات، الحمل، التخزين — أو جرّب أزرار العرض في "
-                   "الشريط الجانبي.")
+        render_welcome()
+    last = len(ss.messages) - 1
     for i, msg in enumerate(ss.messages):
-        render_message(msg, i)
+        if msg["role"] == "user":
+            _user_bubble(msg["content"], str(i), msg.get("language"), msg.get("voice", False))
+        else:
+            render_assistant(msg, i, i == last)
 
+    recording = render_composer()
     prompt = st.chat_input("Ask about a medicine… · اسأل عن دواء…")
     if prompt and prompt.strip():
         run_text_query(prompt.strip())

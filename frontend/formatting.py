@@ -1,20 +1,37 @@
-"""Pure presentation helpers for the Streamlit UI (no Streamlit import, so they are unit-testable)."""
+"""Pure presentation helpers for the Streamlit UI (no Streamlit import, so they are unit-testable).
+
+Every string that comes from the model or from a leaflet is HTML-escaped before it is placed in markup.
+"""
 from __future__ import annotations
 
 import hashlib
 import html
-from typing import Literal
+import re
+from typing import Literal, NamedTuple
 
 from backend.schemas import CitationOut
 from src.rag.query_analyzer import detect_language
 
 Direction = Literal["rtl", "ltr"]
 
-INTENT_LABELS: dict[str, tuple[str, str, str]] = {  # intent -> (icon, English, Arabic)
-    "leaflet_query": ("📄", "Leaflet answer", "إجابة من النشرة"),
-    "interaction_query": ("🔀", "Interaction check", "فحص التداخلات"),
-    "unsafe_diagnosis": ("🛡️", "Safety guardrail", "حماية السلامة"),
-    "out_of_scope": ("🧭", "Out of scope", "خارج النطاق"),
+
+class QuickTest(NamedTuple):
+    label: str
+    query: str
+    icon: str  # Material Symbols name, rendered by Streamlit as ":material/<icon>:"
+
+
+class IntentStyle(NamedTuple):
+    en: str
+    ar: str
+    css: str
+
+
+INTENTS: dict[str, IntentStyle] = {
+    "leaflet_query": IntentStyle("Leaflet answer", "إجابة من النشرة", "intent-leaflet"),
+    "interaction_query": IntentStyle("Interaction check", "فحص التداخلات", "intent-interaction"),
+    "unsafe_diagnosis": IntentStyle("Safety guardrail", "حماية السلامة", "intent-guardrail"),
+    "out_of_scope": IntentStyle("Out of scope", "خارج النطاق", "intent-scope"),
 }
 
 SOURCE_BADGES: dict[str, tuple[str, str]] = {  # source_type -> (label, css class)
@@ -22,17 +39,18 @@ SOURCE_BADGES: dict[str, tuple[str, str]] = {  # source_type -> (label, css clas
     "user_upload": ("Uploaded Leaflet", "badge-upload"),
 }
 
-QUICK_TESTS: tuple[tuple[str, str], ...] = (
-    ("🇪🇬 Arabic brand · pregnancy", "هل كتافلام آمن أثناء الحمل؟"),
-    ("🇬🇧 English · side effects", "What are the main side effects of Augmentin?"),
-    ("🔀 Multi-drug interaction", "ينفع آخد بروفين مع كونكور؟"),
-    ("🛡️ Safety guardrail", "عندي صداع شديد ودوخة آخد دواء إيه؟"),
+QUICK_TESTS: tuple[QuickTest, ...] = (
+    QuickTest("Arabic brand · Pregnancy", "هل كتافلام آمن أثناء الحمل؟", "pregnant_woman"),
+    QuickTest("English · Side effects", "What are the main side effects of Augmentin?", "list_alt"),
+    QuickTest("Drug–drug interaction", "ينفع آخد بروفين مع كونكور؟", "sync_alt"),
+    QuickTest("Safety guardrail", "عندي صداع شديد ودوخة آخد دواء إيه؟", "shield"),
 )
 
 UPLOAD_TYPES: tuple[str, ...] = ("pdf", "png", "jpg", "jpeg", "webp")
 _MIME_BY_EXT: dict[str, str] = {
     "pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp",
 }
+_CITE_GROUP_RE = re.compile(r"\[\s*(S\d+(?:\s*[,،;]\s*S?\d+)*)\s*\]")
 
 
 def direction_for(text: str, language: str | None = None) -> Direction:
@@ -50,13 +68,22 @@ def upload_mime(filename: str) -> str:
     return _MIME_BY_EXT.get(filename.rsplit(".", 1)[-1].lower(), "application/octet-stream")
 
 
+def answer_html(answer: str) -> str:
+    """Escape the model's markdown answer and turn [S1] / [S3, S8] tags into small numbered source markers."""
+    def markers(m: re.Match[str]) -> str:
+        ids = re.findall(r"\d+", m.group(1))
+        return "".join(f'<span class="pl-ref" title="Source S{n}">{n}</span>' for n in ids)
+
+    return _CITE_GROUP_RE.sub(markers, html.escape(answer, quote=False))
+
+
 def intent_badge(intent: str, language: str) -> str:
-    icon, en, ar = INTENT_LABELS.get(intent, ("💬", intent.replace("_", " ").title(), intent))
-    return f"{icon} {ar if language == 'ar' else en}"
+    style = INTENTS.get(intent, IntentStyle(intent.replace("_", " ").title(), intent, "intent-scope"))
+    return style.ar if language == "ar" else style.en
 
 
 def latency_badge(latency_ms: int) -> str:
-    return f"⏱ {latency_ms:,} ms"
+    return f"{latency_ms:,} ms"
 
 
 def source_badge_html(source_type: str) -> str:
@@ -65,23 +92,42 @@ def source_badge_html(source_type: str) -> str:
 
 
 def badges_row_html(intent: str, language: str, latency_ms: int, drugs: list[str], voice: bool = False) -> str:
-    chips = [f'<span class="pl-chip">{html.escape(intent_badge(intent, language))}</span>',
-             f'<span class="pl-chip chip-latency">{html.escape(latency_badge(latency_ms))}</span>']
+    css = INTENTS[intent].css if intent in INTENTS else "intent-scope"
+    chips = [
+        f'<span class="pl-chip {css}"><i class="pl-dot"></i>{html.escape(intent_badge(intent, language))}</span>',
+        f'<span class="pl-chip chip-latency">⏱ {html.escape(latency_badge(latency_ms))}</span>',
+    ]
     if voice:
-        chips.append('<span class="pl-chip">🎙️ voice</span>')
-    chips += [f'<span class="pl-chip chip-drug">💊 {html.escape(d.replace("_", " "))}</span>' for d in drugs]
+        chips.append('<span class="pl-chip">🎙 voice</span>')
+    chips += [f'<span class="pl-chip chip-drug">{html.escape(d.replace("_", " "))}</span>' for d in drugs]
     return f'<div class="pl-badges">{"".join(chips)}</div>'
 
 
 def citation_card_html(c: CitationOut) -> str:
-    """One source card: drug, leaflet section, source badge and an excerpt. All leaflet text is escaped."""
-    direction = direction_for(c.excerpt)
+    """One source card: number, drug, leaflet section, source badge and an excerpt. All leaflet text is escaped."""
+    number = c.source_id.lstrip("S")
     return (
         '<div class="pl-cite">'
-        f'<div class="pl-cite-head"><span class="pl-cite-id">{html.escape(c.source_id)}</span>'
-        f'<b>{html.escape(c.display_name)}</b><span class="pl-cite-sec">{html.escape(c.section_label)}</span>'
+        f'<div class="pl-cite-head"><span class="pl-cite-id">{html.escape(number)}</span>'
+        f'<span class="pl-cite-drug">{html.escape(c.display_name)}</span>'
+        f'<span class="pl-cite-sec">{html.escape(c.section_label)}</span>'
         f'{source_badge_html(c.source_type)}</div>'
-        f'<div class="pl-cite-text" dir="{direction}">{html.escape(c.excerpt)}</div>'
+        f'<div class="pl-cite-text" dir="{direction_for(c.excerpt)}">{html.escape(c.excerpt)}</div>'
         f'<div class="pl-cite-file">{html.escape(c.source_file)}</div>'
         "</div>"
+    )
+
+
+def error_card_html(kind: str, message: str, message_ar: str, heard: str | None = None) -> str:
+    """Bilingual error card; `kind` is 'quota' (daily limit) or 'error' (temporary failure)."""
+    title = ("Daily AI limit reached", "تم بلوغ الحد اليومي") if kind == "quota" else \
+        ("Temporarily unavailable", "الخدمة غير متاحة مؤقتًا")
+    heard_html = (f'<div class="pl-err-heard">Heard · <span dir="{direction_for(heard)}">“{html.escape(heard)}”</span>'
+                  "</div>") if heard else ""
+    return (
+        f'<div class="pl-err pl-err-{"quota" if kind == "quota" else "error"}">'
+        f'<div class="pl-err-title"><span>{title[0]}</span><span dir="rtl">{title[1]}</span></div>'
+        f'<div class="pl-err-msg">{html.escape(message)}</div>'
+        f'<div class="pl-err-msg" dir="rtl">{html.escape(message_ar)}</div>'
+        f"{heard_html}</div>"
     )

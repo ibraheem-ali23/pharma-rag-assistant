@@ -19,21 +19,24 @@ from backend.services import Services
 from conftest import ROOT, FakeLLM
 from frontend.api_client import APIError, BackendUnavailableError, PharmaLensAPI, QuotaExceededError
 from frontend.formatting import (
-    QUICK_TESTS, audio_fingerprint, badges_row_html, citation_card_html, direction_for, intent_badge, upload_mime,
+    QUICK_TESTS, answer_html, audio_fingerprint, badges_row_html, citation_card_html, direction_for, error_card_html,
+    intent_badge, upload_mime,
 )
 from src.config import get_settings
 from src.ingestion.uploader import LeafletUploader
 from src.rag.engine import PharmaLensEngine
+from src.rag.llm import LLMError
 from src.rag.memory import ConversationMemory
 from src.voice.audio_handler import SpeechToText
 
 APP = str(ROOT / "frontend" / "app.py")
+BACKEND_STATE: dict[str, Exception | None] = {"fail": None}
 
 
 # ----------------------------------------------------------------------------- presentation helpers
 
 def test_quick_test_buttons_are_the_viva_demo_queries() -> None:
-    assert [q for _, q in QUICK_TESTS] == [
+    assert [t.query for t in QUICK_TESTS] == [
         "هل كتافلام آمن أثناء الحمل؟",
         "What are the main side effects of Augmentin?",
         "ينفع آخد بروفين مع كونكور؟",
@@ -62,6 +65,20 @@ def test_badges_and_upload_mime() -> None:
     assert upload_mime("leaflet.JPG") == "image/jpeg" and upload_mime("x.pdf") == "application/pdf"
 
 
+def test_answer_html_turns_citation_tags_into_markers_and_escapes_html() -> None:
+    out = answer_html("**Diarrhea** is common [S1]. Rash <img src=x onerror=alert(1)> [S3, S8]; Arabic [S2، S4].")
+    assert "<img" not in out and "&lt;img" in out
+    assert out.count('class="pl-ref"') == 5 and "[S" not in out
+    assert "**Diarrhea**" in out  # markdown is kept for Streamlit to render
+
+
+def test_error_card_is_bilingual_and_escaped() -> None:
+    card = error_card_html("error", "Busy <b>now</b>", "مشغول", heard="ينفع آخد بروفين مع كونكور؟")
+    assert "Temporarily unavailable" in card and "مشغول" in card and "&lt;b&gt;" in card
+    assert "بروفين" in card and 'dir="rtl"' in card
+    assert "Daily AI limit" in error_card_html("quota", "limit", "الحد")
+
+
 def test_citation_card_escapes_leaflet_text() -> None:
     card = citation_card_html(CitationOut(
         source_id="S1", drug_generic="x", display_name="<b>X</b>", section="adverse_reactions",
@@ -84,6 +101,14 @@ def test_client_raises_quota_error_with_bilingual_message() -> None:
     with pytest.raises(QuotaExceededError) as exc:
         mock_api(handler).chat("dose?", "s1")
     assert exc.value.status == 429 and exc.value.message_ar == "الحد"
+
+
+def test_client_keeps_the_voice_transcript_of_a_failed_answer() -> None:
+    api = mock_api(lambda _: httpx.Response(503, json={"error": "llm_unavailable", "message": "busy",
+                                                       "message_ar": "مشغول", "transcript": "Panadol dose?"}))
+    with pytest.raises(APIError) as exc:
+        api.voice_chat(b"RIFF....WAVE", "s1")
+    assert exc.value.transcript == "Panadol dose?" and exc.value.code == "llm_unavailable"
 
 
 def test_client_maps_validation_errors() -> None:
@@ -135,8 +160,12 @@ def _free_port() -> int:
 
 @pytest.fixture(scope="module")
 def live_backend(isolated_index) -> Iterator[str]:
-    llm = FakeLLM({"found": True, "answer": "The most common side effect is **diarrhea** [S1].",
-                   "used_sources": ["S1"]})
+    def reply(*_: object) -> dict:
+        if BACKEND_STATE["fail"] is not None:
+            raise BACKEND_STATE["fail"]
+        return {"found": True, "answer": "The most common side effect is **diarrhea** [S1].", "used_sources": ["S1"]}
+
+    llm = FakeLLM(reply)
     engine = PharmaLensEngine(index=isolated_index, llm=llm, memory=ConversationMemory(5))
     services = Services(engine=engine, uploader=LeafletUploader(isolated_index, llm=llm,
                                                                 uploads_dir=isolated_index.uploads_dir),
@@ -170,9 +199,9 @@ def test_app_end_to_end_with_quick_buttons_and_chat(live_backend: str, monkeypat
     monkeypatch.setenv("PHARMALENS_API_URL", live_backend)
     at = AppTest.from_file(APP, default_timeout=120).run()
     assert not at.exception and not at.error
-    assert [m.label for m in at.metric] == ["Drugs", "Chunks"]
-    assert int(at.metric[0].value.replace(",", "")) >= 50
+    assert 'class="pl-kb-lbl">Drugs' in _texts(at.markdown) and "pl-stat online" in _texts(at.markdown)
     assert len(at.dataframe) == 1
+    assert len([b for b in at.button if b.key and b.key.startswith("suggest_")]) == 4  # welcome suggestions
 
     at.button(key="quick_3").click().run()  # safety guardrail demo button (no LLM call)
     assert not at.exception
@@ -181,7 +210,7 @@ def test_app_end_to_end_with_quick_buttons_and_chat(live_backend: str, monkeypat
 
     at.chat_input[0].set_value("What are the main side effects of Augmentin?").run()
     assert not at.exception
-    assert "diarrhea" in _texts(at.markdown)
+    assert "diarrhea" in _texts(at.markdown) and 'class="pl-ref"' in _texts(at.markdown)
     assert any(key.startswith("msg-ltr") for key in _container_keys(at))
     assert any("Sources & Citations" in e.label for e in at.expander)
     assert "openFDA" in _texts(at.markdown) and " ms" in _texts(at.markdown)
@@ -205,3 +234,20 @@ def _container_keys(at: AppTest) -> list[str]:
 
     walk(at._tree)
     return keys
+
+
+def test_app_failed_answer_shows_error_card_and_retry(live_backend: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PHARMALENS_API_URL", live_backend)
+    at = AppTest.from_file(APP, default_timeout=120).run()
+    BACKEND_STATE["fail"] = LLMError("503 UNAVAILABLE: high demand")
+    try:
+        at.chat_input[0].set_value("What is the dose of Panadol?").run()
+    finally:
+        BACKEND_STATE["fail"] = None
+    assert not at.exception
+    assert "Temporarily unavailable" in _texts(at.markdown)
+    retry = next(b for b in at.button if b.key and b.key.startswith("retry_"))
+    retry.click().run()
+    assert not at.exception
+    assert "diarrhea" in _texts(at.markdown)
+    assert not any(b.key and b.key.startswith("retry_") for b in at.button)  # only the latest failure offers retry
