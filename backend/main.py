@@ -102,7 +102,7 @@ def _register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(UploadError)
     async def _upload(_: Request, exc: UploadError) -> JSONResponse:
-        return error_response("bad_upload", str(exc))
+        return error_response("bad_upload", str(exc), detail_ar=exc.message_ar)
 
     @app.exception_handler(Exception)
     async def _unexpected(request: Request, exc: Exception) -> JSONResponse:
@@ -122,7 +122,8 @@ ServicesDep = Annotated[Services, Depends(get_services)]
 def _read_limited(upload: UploadFile, limit: int) -> bytes:
     data = upload.file.read(limit + 1)
     if len(data) > limit:
-        raise UploadError(f"file too large (max {limit // (1024 * 1024)} MB)")
+        raise UploadError(f"file too large (max {limit // (1024 * 1024)} MB)",
+                          f"الملف كبير جدًا (الحد الأقصى {limit // (1024 * 1024)} ميجابايت)")
     return data
 
 
@@ -241,7 +242,7 @@ def create_app(services_factory: Callable[[], Services] = build_services) -> Fas
         try:
             data = _read_limited(audio, MAX_AUDIO_BYTES)
         except UploadError as exc:
-            raise AudioError(str(exc)) from exc
+            raise AudioError(str(exc), exc.message_ar) from exc
         transcription = services.stt.transcribe(data, audio.filename or "", audio.content_type)
         timings = {"stt": int((time.perf_counter() - t0) * 1000)}
 

@@ -91,7 +91,11 @@ _HEADER_RES = {
 
 
 class UploadError(ValueError):
-    pass
+    """The file cannot be indexed. Messages are user-facing (English + Arabic): never raw library errors."""
+
+    def __init__(self, message: str, message_ar: str | None = None) -> None:
+        super().__init__(message)
+        self.message_ar: str = message_ar or message
 
 
 @dataclass
@@ -140,9 +144,10 @@ class LeafletUploader:
         itself does not print it clearly; the extracted name is kept as an extra brand alias."""
         t0 = time.perf_counter()
         if not data:
-            raise UploadError("empty file")
+            raise UploadError("the file is empty", "الملف فارغ")
         if len(data) > MAX_UPLOAD_BYTES:
-            raise UploadError(f"file too large ({len(data) / 1e6:.1f} MB > {MAX_UPLOAD_BYTES / 1e6:.0f} MB)")
+            raise UploadError(f"file too large ({len(data) / 1e6:.1f} MB > {MAX_UPLOAD_BYTES / 1e6:.0f} MB)",
+                              f"الملف كبير جدًا (الحد الأقصى {MAX_UPLOAD_BYTES // 1_000_000} ميجابايت)")
         upload_id = hashlib.sha256(data).hexdigest()[:12]
         if (existing := self._registry_entry("upload_id", upload_id)) is not None:  # identical file bytes
             return self._duplicate(existing, filename, t0)
@@ -153,7 +158,8 @@ class LeafletUploader:
         elif ext in IMAGE_MIME:
             extracted, method, pages_total, pages_ocr = self._from_image(data, ext), "vision_ocr", 1, 1
         else:
-            raise UploadError(f"unsupported file type '{ext}' (use PDF, JPG, PNG or WEBP)")
+            raise UploadError(f"unsupported file type '{ext}' (use PDF, JPG, PNG or WEBP)",
+                              "نوع الملف غير مدعوم (استخدم PDF أو JPG أو PNG أو WEBP)")
 
         if drug_name and drug_name.strip():
             extracted = apply_name_hint(extracted, drug_name)
@@ -161,7 +167,8 @@ class LeafletUploader:
         sections = {s: clean_leaflet_text(extracted.sections.get(s, "") or "") for s in SECTION_NAMES}
         found = [s for s in SECTION_NAMES if sections[s]]
         if not found:
-            raise UploadError("no leaflet text could be extracted from the file")
+            raise UploadError("no leaflet text could be extracted from the file",
+                              "تعذّر استخراج نص النشرة من الملف")
         content_id = hashlib.sha256(json.dumps(sections, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
         if (existing := self._registry_entry("content_id", content_id)) is not None:  # same leaflet, new file
             return self._duplicate(existing, filename, t0)
@@ -185,7 +192,8 @@ class LeafletUploader:
         try:
             doc = pymupdf.open(stream=data, filetype="pdf")
         except Exception as exc:  # PyMuPDF raises several error types for corrupt files
-            raise UploadError(f"cannot open PDF: {exc}") from exc
+            log.warning("cannot open PDF %s: %s", filename, exc)
+            raise UploadError("the PDF is damaged or not a real PDF", "ملف PDF تالف أو غير صالح") from exc
         texts: list[str] = []
         scans: list[bytes] = []
         with doc:
@@ -214,7 +222,8 @@ class LeafletUploader:
 
     def _llm_extract(self, texts: list[str], images: list[ContentPart]) -> ExtractedLeaflet:
         if self.llm is None:
-            raise UploadError("Vision OCR / structuring needs Gemini: set GEMINI_API_KEY")
+            raise UploadError("Vision OCR / structuring needs Gemini: set GEMINI_API_KEY",
+                              "قراءة الصور وتنظيم النص يتطلبان مفتاح Gemini (GEMINI_API_KEY)")
         parts: list[ContentPart] = ["Leaflet content follows."]
         parts += [f"EXTRACTED PDF TEXT:\n{t}" for t in texts if t.strip()]
         parts += images
@@ -286,7 +295,9 @@ def prepare_image(data: bytes, mime: str) -> tuple[bytes, str]:
         img = Image.open(io.BytesIO(data))
         img.load()
     except (UnidentifiedImageError, OSError) as exc:
-        raise UploadError(f"invalid image: {exc}") from exc
+        log.warning("invalid image upload: %s", exc)
+        raise UploadError("the image is damaged or not a supported photo (JPG, PNG or WEBP)",
+                          "الصورة تالفة أو بصيغة غير مدعومة (JPG أو PNG أو WEBP)") from exc
     if max(img.size) <= MAX_IMAGE_SIDE and len(data) <= 4 * 1024 * 1024:
         return data, mime
     img.thumbnail((MAX_IMAGE_SIDE, MAX_IMAGE_SIDE))

@@ -415,6 +415,20 @@ def test_upload_corrupt_files_return_400(client: TestClient, filename: str, data
     assert_friendly_error(client.post("/upload-leaflet", files={"file": (filename, data)}), 400, "bad_upload")
 
 
+@pytest.mark.parametrize("filename,data,detail_ar", [
+    ("photo.png", b"\x01\x02\x03\x04\x05", "الصورة تالفة"),
+    ("scan.jpg", b"\xff\xd8 truncated", "الصورة تالفة"),
+    ("leaflet.pdf", b"%PDF-1.7 broken", "ملف PDF تالف"),
+    ("empty.pdf", b"", "الملف فارغ"),
+])
+def test_upload_errors_are_bilingual_and_hide_internals(client: TestClient, filename: str, data: bytes,
+                                                         detail_ar: str) -> None:
+    body = assert_friendly_error(client.post("/upload-leaflet", files={"file": (filename, data)}), 400, "bad_upload")
+    assert detail_ar in body["message_ar"]
+    for leak in ("BytesIO", "0x0", "object at", "Traceback", "fitz", "pymupdf", "FileDataError"):
+        assert leak not in body["message"] and leak not in body["message_ar"]
+
+
 def test_upload_photo_when_quota_is_exhausted_returns_429(client: TestClient, llm: ScriptedLLM) -> None:
     llm.fail_with = LLMQuotaError("per day")
     png = render_image(["DUSPATALIN 135 mg", "Mebeverine"], size=(600, 200))
