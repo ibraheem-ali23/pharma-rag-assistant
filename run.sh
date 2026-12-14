@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PharmaLens one-click launcher (Linux / macOS / Git Bash): backend on :8000, UI on :8501.
+# PharmaLens one-click launcher (Linux / macOS / Git Bash): starts the server and opens http://127.0.0.1:8000.
 set -euo pipefail
 cd "$(dirname "$0")"
 if [ -f .venv/bin/activate ]; then

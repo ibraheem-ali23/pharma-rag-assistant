@@ -53,32 +53,35 @@ LeafletUploader(engine.index, llm=engine.llm).ingest_path(Path("leaflet.pdf"))  
 model's quota is exhausted (the free tier allows about 20 requests per model per day). Tests marked `live` call
 the real API and skip when every configured model is out of quota: `pytest -m "not live"` runs offline.
 
-## Phase 3: voice, API, UI and one-click launch
+## Phase 3: voice, API, web app and one-click launch
 
 ```powershell
 .\run.bat          # Windows  (./run.sh on Linux / macOS / Git Bash)
 ```
 
-The launcher activates `.venv`, starts `uvicorn backend.main:app` on `127.0.0.1:8000`, waits for `/health`, then
-opens the Streamlit UI on `http://localhost:8501`; closing the UI (Ctrl+C) stops the backend.
+The launcher activates `.venv`, starts one server (`uvicorn backend.main:app` on `127.0.0.1:8000`), waits for
+`/health` and opens the web app at `http://127.0.0.1:8000` in the default browser. Ctrl+C stops the server.
+`python scripts/launch.py --no-browser` skips opening the browser.
 
 | Endpoint | Purpose |
 |---|---|
 | `GET /health` | status, indexed drugs, total chunks, active Gemini model (fallback once the primary is exhausted) |
 | `GET /drugs?q=` | indexed drugs with English/Arabic brand names and source (`openFDA` / `user_upload`), searchable |
 | `POST /chat` | `{query, session_id, include_audio}` → answer, citations, detected drugs, intent, language, latency, optional MP3 |
-| `POST /voice-chat` | multipart audio (WAV/MP3/WEBM/OGG) → transcript → RAG → spoken MP3 reply |
+| `POST /voice-chat` | multipart audio (WAV/MP3/WEBM/OGG) → transcript → RAG → spoken MP3 reply (transcript kept if the answer fails) |
+| `POST /tts` | `{text, language?}` → `audio/mpeg` speech for any answer (the web app's *Listen* button; no Gemini quota) |
 | `POST /upload-leaflet` | PDF / JPG / PNG / WEBP (+ optional `drug_name`) → incremental indexing, duplicates skipped |
 
 Errors are JSON `{error, message, message_ar}`: `429 quota_exhausted` when the Gemini daily quota is used up,
-`503 llm_unavailable`, `400 bad_audio / bad_upload`, `415 unsupported_media_type` — never a traceback.
+`503 llm_unavailable / tts_unavailable`, `400 bad_audio / bad_upload`, `415 unsupported_media_type` — never a
+traceback. Recordings that are empty, shorter than 0.6 s or silent are rejected before any Gemini call.
 
 | Module | Purpose |
 |---|---|
-| `src/voice/audio_handler.py` | STT with Gemini audio input (Egyptian Arabic / MSA / English, never translated); TTS with edge-tts (`ar-EG-SalmaNeural`, `en-US-AriaNeural`) after markdown + citation cleanup; TTS failures return no audio instead of failing the reply |
+| `src/voice/audio_handler.py` | STT with Gemini audio input (Egyptian Arabic / MSA / English, never translated, transcript-only output); WAV duration/silence checks; TTS with edge-tts (`ar-EG-SalmaNeural`, `en-US-AriaNeural`) under a hard deadline, falling back to gTTS; if both fail the reply is returned without audio |
 | `backend/` | FastAPI app (`main.py`), typed schemas, services loaded once in the lifespan handler |
-| `frontend/` | Streamlit UI: RTL/LTR bubbles, sources & citations, voice input, TTS auto-play, leaflet upload, demo buttons, knowledge-base explorer |
-| `scripts/launch.py` | Backend + UI orchestration used by `run.bat` / `run.sh` |
+| `frontend/` | Single-page web app (`index.html`, `styles.css`, `app.js`) served by FastAPI at `/`: light & dark themes, per-message RTL/LTR, citation pills and source cards, click- or hold-to-talk recording encoded in the browser as 16 kHz mono PCM WAV, auto-play / Listen voice replies, drag-and-drop leaflet upload with progress, knowledge-base search |
+| `scripts/launch.py` | Starts the single server, waits for `/health`, opens the browser (used by `run.bat` / `run.sh`) |
 
 Leaflet sections: `indications_and_usage`, `dosage_and_administration`, `contraindications`,
 `warnings_and_precautions`, `drug_interactions`, `adverse_reactions`, `pregnancy_and_lactation`,
