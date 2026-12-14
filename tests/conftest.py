@@ -15,7 +15,7 @@ from src.config import BRAND_MAPPING_PATH, INDEX_DIR, LEAFLETS_DIR, get_settings
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    config.addinivalue_line("markers", "live: calls the real Gemini API (skipped without GEMINI_API_KEY)")
+    config.addinivalue_line("markers", "live: calls real network services (Gemini, edge-tts, gTTS); deselect with -m \"not live\"")
 
 
 @pytest.fixture(scope="session")

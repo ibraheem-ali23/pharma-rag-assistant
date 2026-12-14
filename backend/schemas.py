@@ -12,7 +12,7 @@ class ErrorResponse(BaseModel):
     """Every non-2xx response: a stable machine code plus friendly English and Arabic messages."""
 
     error: str = Field(description="quota_exhausted | llm_unavailable | bad_audio | bad_upload | "
-                                   "unsupported_media_type | internal_error")
+                                   "unsupported_media_type | tts_unavailable | internal_error")
     message: str
     message_ar: str
     transcript: str | None = Field(default=None, description="voice-chat only: what was heard before the failure, "
@@ -54,6 +54,13 @@ class ChatRequest(BaseModel):
     include_audio: bool = False
 
 
+class TTSRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    text: str = Field(min_length=1, max_length=6000)
+    language: Literal["ar", "en"] | None = Field(default=None, description="detected from the text when omitted")
+
+
 class CitationOut(BaseModel):
     source_id: str
     drug_generic: str
@@ -79,6 +86,7 @@ class ChatResponse(BaseModel):
     latency_ms: int = Field(description="end-to-end server time for this request")
     timings_ms: dict[str, int] = Field(default_factory=dict, description="per-stage times: stt, rag, tts")
     audio_mp3_b64: str | None = Field(default=None, description="spoken answer (MP3, base64); null if unavailable")
+    tts_engine: Literal["edge-tts", "gtts"] | None = Field(default=None, description="engine that spoke the answer")
 
 
 class VoiceChatResponse(ChatResponse):

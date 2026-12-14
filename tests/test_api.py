@@ -1,9 +1,7 @@
-"""Phase 3: FastAPI backend — all endpoints over a private index copy, with mocked Gemini and edge-tts."""
+"""Phase 3: FastAPI backend — all endpoints over a private index copy, with mocked Gemini and TTS."""
 from __future__ import annotations
 
 import base64
-import io
-import wave
 from collections.abc import Iterator
 from typing import Any
 
@@ -18,8 +16,9 @@ from src.ingestion.uploader import LeafletUploader
 from src.rag.engine import PharmaLensEngine
 from src.rag.llm import LLMError, LLMQuotaError
 from src.rag.memory import ConversationMemory
-from src.voice.audio_handler import TRANSCRIPTION_SCHEMA, SpeechToText
+from src.voice.audio_handler import TRANSCRIPTION_SCHEMA, SpeechAudio, SpeechToText
 from test_uploader import TAMIFLU_TEXT, render_image, text_pdf
+from test_voice import wav_bytes
 
 GUARDRAIL_QUERY = "عندي صداع شديد ودوخة آخد دواء إيه؟"
 FAKE_MP3 = b"ID3\x04fake-mp3-bytes"
@@ -52,20 +51,11 @@ class FakeTTS:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str | None]] = []
         self.audio: bytes | None = FAKE_MP3
+        self.engine = "edge-tts"
 
-    def synthesize(self, text: str, language: str | None = None) -> bytes | None:
+    def synthesize_audio(self, text: str, language: str | None = None) -> SpeechAudio | None:
         self.calls.append((text, language))
-        return self.audio
-
-
-def wav_bytes() -> bytes:
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(16000)
-        w.writeframes(b"\x00\x00" * 3200)
-    return buf.getvalue()
+        return SpeechAudio(self.audio, self.engine, "fake-voice", text) if self.audio else None  # type: ignore[arg-type]
 
 
 @pytest.fixture(scope="module")
@@ -111,6 +101,7 @@ def _reset_fakes(llm: ScriptedLLM, tts: FakeTTS) -> None:
     llm.reset()
     tts.calls.clear()
     tts.audio = FAKE_MP3
+    tts.engine = "edge-tts"
 
 
 def assert_friendly_error(resp: Any, status: int, code: str) -> dict[str, Any]:
@@ -187,7 +178,7 @@ def test_chat_arabic_brand_with_audio(client: TestClient, tts: FakeTTS) -> None:
     body = client.post("/chat", json={"query": "هل كتافلام آمن أثناء الحمل؟", "session_id": "t2",
                                       "include_audio": True}).json()
     assert body["language"] == "ar" and body["detected_drugs"] == ["diclofenac"]
-    assert base64.b64decode(body["audio_mp3_b64"]) == FAKE_MP3
+    assert base64.b64decode(body["audio_mp3_b64"]) == FAKE_MP3 and body["tts_engine"] == "edge-tts"
     assert tts.calls == [(body["answer"], "ar")]
     assert "tts" in body["timings_ms"]
 
@@ -261,7 +252,8 @@ def test_voice_chat_full_pipeline(client: TestClient, llm: ScriptedLLM, tts: Fak
 
 def test_voice_chat_arabic_guardrail_and_no_audio(client: TestClient, llm: ScriptedLLM, tts: FakeTTS) -> None:
     llm.transcript = GUARDRAIL_QUERY
-    resp = client.post("/voice-chat", files={"audio": ("q.webm", b"\x1a\x45\xdf\xa3" + b"\x00" * 64, "audio/webm")},
+    webm = b"\x1a\x45\xdf\xa3" + b"\x00" * 4000
+    resp = client.post("/voice-chat", files={"audio": ("q.webm", webm, "audio/webm")},
                        data={"session_id": "v2", "include_audio": "false"})
     body = resp.json()
     assert resp.status_code == 200
@@ -311,8 +303,68 @@ def test_voice_chat_no_speech(client: TestClient, llm: ScriptedLLM) -> None:
     assert "no speech" in assert_friendly_error(resp, 400, "bad_audio")["message"]
 
 
+@pytest.mark.parametrize("filename,data,content_type,detail_en,detail_ar", [
+    ("q.wav", wav_bytes(seconds=0.25), "audio/wav", "too short", "قصير جدًا"),
+    ("q.wav", wav_bytes(seconds=2.0, amplitude=0.0), "audio/wav", "no sound", "لم يُلتقط أي صوت"),
+    ("q.webm", b"\x1a\x45\xdf\xa3" + b"\x00" * 200, "audio/webm", "too short", "قصير جدًا"),
+    ("q.ogg", b"OggS" + b"\x00" * 200, "audio/ogg", "too short", "قصير جدًا"),
+])
+def test_voice_chat_rejects_short_or_silent_recordings_in_both_languages(
+        client: TestClient, llm: ScriptedLLM, filename: str, data: bytes, content_type: str, detail_en: str,
+        detail_ar: str) -> None:
+    body = assert_friendly_error(client.post("/voice-chat", files={"audio": (filename, data, content_type)}),
+                                 400, "bad_audio")
+    assert detail_en in body["message"] and detail_ar in body["message_ar"]
+    assert "transcript" not in body and llm.calls == []  # no Gemini quota is spent on unusable audio
+
+
+@pytest.mark.parametrize("filename,data,content_type", [
+    ("question.wav", wav_bytes(), "audio/wav"),                                  # what the web app records
+    ("question.mp3", b"ID3\x04" + b"\x00" * 4000, "audio/mpeg"),
+    ("question.ogg", b"OggS" + b"\x00" * 4000, "audio/ogg; codecs=opus"),
+    ("blob", b"\x1a\x45\xdf\xa3" + b"\x00" * 4000, "audio/webm;codecs=opus"),
+])
+def test_voice_chat_accepts_every_supported_format(client: TestClient, llm: ScriptedLLM, filename: str, data: bytes,
+                                                   content_type: str) -> None:
+    resp = client.post("/voice-chat", files={"audio": (filename, data, content_type)}, data={"include_audio": "false"})
+    assert resp.status_code == 200 and resp.json()["transcript"]
+    expected = {"question.wav": "audio/wav", "question.mp3": "audio/mp3", "question.ogg": "audio/ogg"}
+    assert llm.calls[0]["parts"][0].inline_data.mime_type == expected.get(filename, "audio/webm")
+
+
+def test_voice_chat_reports_the_fallback_tts_engine(client: TestClient, tts: FakeTTS) -> None:
+    tts.engine = "gtts"
+    body = client.post("/voice-chat", files={"audio": ("q.wav", wav_bytes(), "audio/wav")}).json()
+    assert body["tts_engine"] == "gtts" and base64.b64decode(body["audio_mp3_b64"]) == FAKE_MP3
+
+
 def test_voice_chat_requires_a_file(client: TestClient) -> None:
     assert client.post("/voice-chat", data={"session_id": "x"}).status_code == 422
+
+
+# ----------------------------------------------------------------------------- /tts
+
+def test_tts_endpoint_returns_mp3_without_using_gemini(client: TestClient, llm: ScriptedLLM, tts: FakeTTS) -> None:
+    resp = client.post("/tts", json={"text": "**Diarrhea** is common [S1].", "language": "en"})
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "audio/mpeg" and resp.headers["x-tts-engine"] == "edge-tts"
+    assert resp.content == FAKE_MP3
+    assert tts.calls == [("**Diarrhea** is common [S1].", "en")] and llm.calls == []
+
+
+def test_tts_endpoint_detects_language_when_omitted(client: TestClient, tts: FakeTTS) -> None:
+    assert client.post("/tts", json={"text": "هل كتافلام آمن؟"}).status_code == 200
+    assert tts.calls == [("هل كتافلام آمن؟", None)]
+
+
+def test_tts_endpoint_unavailable_returns_503(client: TestClient, tts: FakeTTS) -> None:
+    tts.audio = None
+    assert_friendly_error(client.post("/tts", json={"text": "Hello"}), 503, "tts_unavailable")
+
+
+@pytest.mark.parametrize("payload", [{"text": "  "}, {}, {"text": "x" * 6001}, {"text": "hi", "language": "fr"}])
+def test_tts_endpoint_validation(client: TestClient, payload: dict[str, Any]) -> None:
+    assert client.post("/tts", json=payload).status_code == 422
 
 
 # ----------------------------------------------------------------------------- /upload-leaflet

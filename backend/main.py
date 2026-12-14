@@ -2,7 +2,7 @@
 
 The hybrid index and RAG engine are loaded ONCE in the lifespan handler and shared by every request.
 Endpoints are plain `def` functions: FastAPI runs them in its threadpool, so blocking work (embeddings,
-Gemini, edge-tts) never stalls the event loop.
+Gemini, edge-tts / gTTS) never stalls the event loop.
 
 Run:  uvicorn backend.main:app --host 127.0.0.1 --port 8000
 """
@@ -17,11 +17,11 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, File, Form, Query, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from backend.schemas import (
-    ChatRequest, ChatResponse, CitationOut, DrugsResponse, ErrorResponse, HealthResponse, UploadResponse,
-    VoiceChatResponse,
+    ChatRequest, ChatResponse, CitationOut, DrugsResponse, ErrorResponse, HealthResponse, TTSRequest,
+    UploadResponse, VoiceChatResponse,
 )
 from backend.services import Services, build_services
 from src.ingestion.uploader import IMAGE_MIME, MAX_UPLOAD_BYTES, UploadError
@@ -51,6 +51,10 @@ MESSAGES: dict[str, tuple[str, str]] = {
         "Unsupported file type — upload a PDF, JPG, PNG or WEBP leaflet.",
         "نوع الملف غير مدعوم — يُرجى رفع نشرة بصيغة PDF أو JPG أو PNG أو WEBP.",
     ),
+    "tts_unavailable": (
+        "Voice playback is temporarily unavailable. The written answer is unaffected.",
+        "تشغيل الصوت غير متاح مؤقتًا. الإجابة المكتوبة لم تتأثر.",
+    ),
     "internal_error": (
         "Something went wrong while processing the request. Please try again.",
         "حدث خطأ أثناء معالجة الطلب. يُرجى المحاولة مرة أخرى.",
@@ -59,7 +63,7 @@ MESSAGES: dict[str, tuple[str, str]] = {
 
 STATUS: dict[str, int] = {
     "quota_exhausted": 429, "llm_unavailable": 503, "bad_audio": 400, "bad_upload": 400,
-    "unsupported_media_type": 415, "internal_error": 500,
+    "unsupported_media_type": 415, "tts_unavailable": 503, "internal_error": 500,
 }
 
 ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
@@ -67,9 +71,11 @@ ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
 }
 
 
-def error_response(code: str, detail: str = "", transcript: str | None = None) -> JSONResponse:
+def error_response(code: str, detail: str = "", transcript: str | None = None,
+                   detail_ar: str | None = None) -> JSONResponse:
     en, ar = MESSAGES[code]
-    body = ErrorResponse(error=code, message=en.format(detail=detail), message_ar=ar.format(detail=detail),
+    body = ErrorResponse(error=code, message=en.format(detail=detail),
+                         message_ar=ar.format(detail=detail_ar if detail_ar is not None else detail),
                          transcript=transcript)
     return JSONResponse(status_code=STATUS[code], content=body.model_dump(exclude_none=True))
 
@@ -87,7 +93,7 @@ def _register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(AudioError)
     async def _audio(_: Request, exc: AudioError) -> JSONResponse:
-        return error_response("bad_audio", str(exc))
+        return error_response("bad_audio", str(exc), detail_ar=exc.message_ar)
 
     @app.exception_handler(UploadError)
     async def _upload(_: Request, exc: UploadError) -> JSONResponse:
@@ -130,11 +136,14 @@ def _engine_error_code(result: RAGResponse) -> str | None:
     return "quota_exhausted" if result.error == "quota_exhausted" else "llm_unavailable"
 
 
-def _speak(services: Services, result: RAGResponse, timings: dict[str, int]) -> str | None:
+def _speak(services: Services, result: RAGResponse, timings: dict[str, int]) -> tuple[str | None, str | None]:
+    """(base64 MP3, engine name) of the spoken answer, or (None, None) if every TTS engine failed."""
     t0 = time.perf_counter()
-    audio = services.tts.synthesize(result.answer, result.language)
+    speech = services.tts.synthesize_audio(result.answer, result.language)
     timings["tts"] = int((time.perf_counter() - t0) * 1000)
-    return base64.b64encode(audio).decode("ascii") if audio else None
+    if speech is None:
+        return None, None
+    return base64.b64encode(speech.data).decode("ascii"), speech.engine
 
 
 def _chat_payload(result: RAGResponse, session_id: str, timings: dict[str, int]) -> dict[str, object]:
@@ -174,7 +183,7 @@ def create_app(services_factory: Callable[[], Services] = build_services) -> Fas
         title="PharmaLens API",
         description="Bilingual (Arabic/English) drug-leaflet assistant: grounded RAG chat, voice chat and live "
                     "leaflet uploads. Educational use only — not medical advice.",
-        version="3.0.0",
+        version="3.1.0",
         lifespan=lifespan,
     )
     _register_error_handlers(app)
@@ -211,9 +220,10 @@ def create_app(services_factory: Callable[[], Services] = build_services) -> Fas
         result = services.engine.ask(req.query, session_id=req.session_id)
         timings["rag"] = result.latency_ms
         _raise_for_engine_error(result)
-        audio = _speak(services, result, timings) if req.include_audio else None
+        audio, engine = _speak(services, result, timings) if req.include_audio else (None, None)
         return ChatResponse(**_chat_payload(result, req.session_id, timings),  # type: ignore[arg-type]
-                            audio_mp3_b64=audio, latency_ms=int((time.perf_counter() - t0) * 1000))
+                            audio_mp3_b64=audio, tts_engine=engine,
+                            latency_ms=int((time.perf_counter() - t0) * 1000))
 
     @app.post("/voice-chat", response_model=VoiceChatResponse, responses=ERROR_RESPONSES, tags=["chat"])
     def voice_chat(
@@ -234,10 +244,22 @@ def create_app(services_factory: Callable[[], Services] = build_services) -> Fas
         timings["rag"] = result.latency_ms
         if code := _engine_error_code(result):  # keep what was heard, so the UI can retry it as text
             return error_response(code, transcript=transcription.text)
-        spoken = _speak(services, result, timings) if include_audio else None
+        spoken, engine = _speak(services, result, timings) if include_audio else (None, None)
         return VoiceChatResponse(**_chat_payload(result, session_id, timings),  # type: ignore[arg-type]
                                  transcript=transcription.text, transcript_language=transcription.language,
-                                 audio_mp3_b64=spoken, latency_ms=int((time.perf_counter() - t0) * 1000))
+                                 audio_mp3_b64=spoken, tts_engine=engine,
+                                 latency_ms=int((time.perf_counter() - t0) * 1000))
+
+    @app.post("/tts", response_class=Response, tags=["chat"],
+              responses={200: {"content": {"audio/mpeg": {}}, "description": "MP3 speech"},
+                         503: {"model": ErrorResponse}})
+    def tts(req: TTSRequest, services: ServicesDep) -> Response:
+        """Speak any answer on demand (the web app's "Listen" button). Uses no Gemini quota."""
+        speech = services.tts.synthesize_audio(req.text, req.language)
+        if speech is None:
+            return error_response("tts_unavailable")
+        return Response(content=speech.data, media_type="audio/mpeg",
+                        headers={"X-TTS-Engine": speech.engine, "Cache-Control": "no-store"})
 
     @app.post("/upload-leaflet", response_model=UploadResponse, responses=ERROR_RESPONSES, tags=["knowledge base"])
     def upload_leaflet(
