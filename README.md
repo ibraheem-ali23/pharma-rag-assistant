@@ -53,6 +53,33 @@ LeafletUploader(engine.index, llm=engine.llm).ingest_path(Path("leaflet.pdf"))  
 model's quota is exhausted (the free tier allows about 20 requests per model per day). Tests marked `live` call
 the real API and skip when every configured model is out of quota: `pytest -m "not live"` runs offline.
 
+## Phase 3: voice, API, UI and one-click launch
+
+```powershell
+.\run.bat          # Windows  (./run.sh on Linux / macOS / Git Bash)
+```
+
+The launcher activates `.venv`, starts `uvicorn backend.main:app` on `127.0.0.1:8000`, waits for `/health`, then
+opens the Streamlit UI on `http://localhost:8501`; closing the UI (Ctrl+C) stops the backend.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | status, indexed drugs, total chunks, active Gemini model (fallback once the primary is exhausted) |
+| `GET /drugs?q=` | indexed drugs with English/Arabic brand names and source (`openFDA` / `user_upload`), searchable |
+| `POST /chat` | `{query, session_id, include_audio}` → answer, citations, detected drugs, intent, language, latency, optional MP3 |
+| `POST /voice-chat` | multipart audio (WAV/MP3/WEBM/OGG) → transcript → RAG → spoken MP3 reply |
+| `POST /upload-leaflet` | PDF / JPG / PNG / WEBP (+ optional `drug_name`) → incremental indexing, duplicates skipped |
+
+Errors are JSON `{error, message, message_ar}`: `429 quota_exhausted` when the Gemini daily quota is used up,
+`503 llm_unavailable`, `400 bad_audio / bad_upload`, `415 unsupported_media_type` — never a traceback.
+
+| Module | Purpose |
+|---|---|
+| `src/voice/audio_handler.py` | STT with Gemini audio input (Egyptian Arabic / MSA / English, never translated); TTS with edge-tts (`ar-EG-SalmaNeural`, `en-US-AriaNeural`) after markdown + citation cleanup; TTS failures return no audio instead of failing the reply |
+| `backend/` | FastAPI app (`main.py`), typed schemas, services loaded once in the lifespan handler |
+| `frontend/` | Streamlit UI: RTL/LTR bubbles, sources & citations, voice input, TTS auto-play, leaflet upload, demo buttons, knowledge-base explorer |
+| `scripts/launch.py` | Backend + UI orchestration used by `run.bat` / `run.sh` |
+
 Leaflet sections: `indications_and_usage`, `dosage_and_administration`, `contraindications`,
 `warnings_and_precautions`, `drug_interactions`, `adverse_reactions`, `pregnancy_and_lactation`,
 `storage_and_handling`.
