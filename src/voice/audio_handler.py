@@ -1,17 +1,20 @@
-"""Bilingual voice pipeline: speech-to-text (Gemini multimodal audio) and text-to-speech (edge-tts, gTTS fallback).
+"""Bilingual voice pipeline: speech-to-text (local faster-whisper by default) and text-to-speech (edge-tts, with
+gTTS and an offline Windows SAPI voice as fallbacks).
 
 STT  audio bytes (WAV / MP3 / WEBM / OGG / FLAC) -> validation (size, format, and for WAV: duration and silence)
-     -> Gemini transcription in the spoken language (Egyptian Arabic, MSA or English, never translated)
+     -> a `Transcriber`: local faster-whisper (STT_PROVIDER=local, default) or Gemini audio input
+        (STT_PROVIDER=gemini) in the spoken language (Egyptian Arabic, MSA or English, never translated)
      -> defensive cleanup of labels / markdown / timestamps -> transcript + detected language.
 TTS  answer text -> markdown/citation cleanup -> edge-tts (ar-EG-SalmaNeural / en-US-AriaNeural) -> MP3 bytes.
      edge-tts is a websocket service that occasionally stalls, so every attempt runs under a hard deadline and
-     any failure (timeout, network, invalid output) falls back to Google TTS (gTTS). If both fail, None is
+     any failure (timeout, network, invalid output) falls back to Google TTS (gTTS), then to the offline Windows
+     voice (SAPI, WAV), so speech still works with no internet at all. After the online engines fail, they are
+     skipped for a short cooldown so an offline machine answers instantly. If every engine fails, None is
      returned so a chat reply is never lost because speech failed.
 
 Verified against edge-tts 7.4.2: `Communicate(text, voice, *, rate=..., connect_timeout=..., receive_timeout=...)`,
 `Communicate.stream()` yields `{"type": "audio", "data": bytes}` chunks; gTTS 2.5.4:
-`gTTS(text, lang=..., lang_check=..., timeout=...).write_to_fp(fp)`; and google-genai 3.9.0
-`types.Part.from_bytes(data=..., mime_type=...)` for inline audio.
+`gTTS(text, lang=..., lang_check=..., timeout=...).write_to_fp(fp)`.
 """
 from __future__ import annotations
 
@@ -19,6 +22,7 @@ import asyncio
 import io
 import logging
 import re
+import time
 import wave
 from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -31,9 +35,10 @@ import edge_tts
 import numpy as np
 from gtts import gTTS
 
-from src.rag.llm import LLMClient, image_part
+from src.rag.llm import LLMClient, media_part
 from src.rag.query_analyzer import Language, detect_language
 from src.text_utils import truncate_at_sentence
+from src.voice.whisper_stt import AudioDecodeError, RawTranscript
 
 log = logging.getLogger(__name__)
 
@@ -210,12 +215,22 @@ def clean_transcript(text: str) -> str:
     return re.sub(r"\s+([?؟.,!،])", r"\1", text)
 
 
-class SpeechToText:
-    """Transcribes Arabic (Egyptian / MSA) and English speech with the project's Gemini client.
+class Transcriber(Protocol):
+    """A speech recogniser: audio bytes -> what was heard (raises on service errors)."""
 
-    `llm` may be a client or a zero-argument provider, so the Gemini client (and its API key) is only
-    needed when audio is actually transcribed. Quota/LLM errors propagate as `LLMQuotaError` / `LLMError`.
+    name: str
+
+    def transcribe_audio(self, data: bytes, mime: str) -> RawTranscript: ...
+
+
+class GeminiTranscriber:
+    """Cloud STT (STT_PROVIDER=gemini): Gemini multimodal audio input with a strict transcript-only prompt.
+
+    `llm` may be a client or a zero-argument provider, so the client (and its API key) is only needed when audio
+    is actually transcribed. Quota/LLM errors propagate as `LLMQuotaError` / `LLMError`.
     """
+
+    name = "gemini"
 
     def __init__(self, llm: LLMClient | Callable[[], LLMClient]) -> None:
         self._llm = llm
@@ -223,6 +238,20 @@ class SpeechToText:
     @property
     def llm(self) -> LLMClient:
         return self._llm if hasattr(self._llm, "generate_json") else self._llm()  # type: ignore[operator,return-value]
+
+    def transcribe_audio(self, data: bytes, mime: str) -> RawTranscript:
+        out = self.llm.generate_json(
+            STT_PROMPT, [media_part(data, mime), "Transcribe the spoken question in this audio."], TRANSCRIPTION_SCHEMA
+        )
+        lang = str(out.get("language", "")) or None
+        return RawTranscript(str(out.get("transcript", "")), lang, bool(out.get("no_speech")))
+
+
+class SpeechToText:
+    """Validates a recording, runs the configured `Transcriber` and cleans the transcript."""
+
+    def __init__(self, transcriber: Transcriber) -> None:
+        self.transcriber = transcriber
 
     def transcribe(self, data: bytes, filename: str = "", content_type: str | None = None) -> Transcription:
         if not data:
@@ -232,11 +261,14 @@ class SpeechToText:
                              f"الملف الصوتي كبير جدًا (الحد الأقصى {MAX_AUDIO_BYTES // 1_000_000} ميجابايت)")
         mime = resolve_audio_mime(data, filename, content_type)
         validate_audio(data, mime)
-        out = self.llm.generate_json(
-            STT_PROMPT, [image_part(data, mime), "Transcribe the spoken question in this audio."], TRANSCRIPTION_SCHEMA
-        )
-        text = clean_transcript(str(out.get("transcript", "")))
-        if not text or out.get("no_speech") or not re.search(r"\w", text):
+        try:
+            raw = self.transcriber.transcribe_audio(data, mime)
+        except AudioDecodeError as exc:
+            log.warning("undecodable audio (%s): %s", mime, exc)
+            raise AudioError("the recording could not be decoded — please record again",
+                             "تعذّرت قراءة التسجيل الصوتي — يُرجى التسجيل مرة أخرى") from exc
+        text = clean_transcript(raw.text)
+        if not text or raw.no_speech or not re.search(r"\w", text):
             raise AudioError("no speech was detected in the recording — please speak clearly and try again",
                              "لم يتم التعرّف على أي كلام في التسجيل — يُرجى التحدث بوضوح والمحاولة مرة أخرى")
         return Transcription(text=text, language=detect_language(text), mime_type=mime)
@@ -303,7 +335,7 @@ def is_mp3(data: bytes | None) -> bool:
 
 # ----------------------------------------------------------------------------- text-to-speech
 
-TTSEngine = Literal["edge-tts", "gtts"]
+TTSEngine = Literal["edge-tts", "gtts", "windows-sapi"]
 
 
 class _Communicator(Protocol):
@@ -312,6 +344,7 @@ class _Communicator(Protocol):
 
 CommunicateFactory = Callable[..., _Communicator]
 FallbackSynth = Callable[[str, str], bytes]  # (speech text, "ar" | "en") -> MP3 bytes; raises on failure
+OfflineSynth = Callable[[str, str], bytes]   # (speech text, "ar" | "en") -> WAV bytes; raises on failure
 
 
 def gtts_synthesize(text: str, language: str, timeout_s: float = 15.0) -> bytes:
@@ -321,16 +354,22 @@ def gtts_synthesize(text: str, language: str, timeout_s: float = 15.0) -> bytes:
     return buf.getvalue()
 
 
+def is_wav(data: bytes | None) -> bool:
+    return bool(data) and sniff_audio_mime(data) == "audio/wav"  # type: ignore[arg-type]
+
+
 @dataclass(frozen=True)
 class SpeechAudio:
     data: bytes
     engine: TTSEngine
     voice: str
     text: str
+    mime_type: str = "audio/mpeg"
 
 
 class TextToSpeech:
-    """MP3 speech for an answer: edge-tts neural voices first, gTTS as fallback, None if both fail."""
+    """Speech for an answer: edge-tts neural voices (MP3) first, then gTTS (MP3), then the offline engine (WAV,
+    e.g. Windows SAPI) when one is given; None if every engine fails."""
 
     def __init__(
         self,
@@ -341,6 +380,8 @@ class TextToSpeech:
         communicate_factory: CommunicateFactory | None = None,
         fallback: FallbackSynth | None = gtts_synthesize,
         grace_s: float = 5.0,
+        offline: OfflineSynth | None = None,
+        offline_cooldown_s: float = 60.0,
     ) -> None:
         self.voices = voices or dict(VOICES)
         self.rate = rate
@@ -348,6 +389,9 @@ class TextToSpeech:
         self.timeout_s = timeout_s
         self.grace_s = grace_s  # extra time past timeout_s before a stuck edge-tts worker is abandoned
         self.fallback = fallback
+        self.offline = offline
+        self.offline_cooldown_s = offline_cooldown_s
+        self._online_retry_at = 0.0  # monotonic time before which the online engines are skipped
         self._factory: CommunicateFactory = communicate_factory or edge_tts.Communicate  # type: ignore[assignment]
         # edge-tts runs on its own event loop in a worker thread, so a stalled websocket (or a hung DNS lookup
         # during loop shutdown) can never block the caller past the deadline.
@@ -401,16 +445,36 @@ class TextToSpeech:
             return None
         return audio
 
+    def _offline(self, spoken: str, lang: str) -> bytes | None:
+        if self.offline is None:
+            return None
+        try:
+            audio = self.offline(spoken, lang)
+        except Exception as exc:
+            log.warning("offline TTS failed (%s: %s); returning no audio", type(exc).__name__, exc)
+            return None
+        if not is_wav(audio):
+            log.warning("offline TTS returned no valid WAV; returning no audio")
+            return None
+        return audio
+
     def synthesize_audio(self, text: str, language: str | None = None) -> SpeechAudio | None:
         """Speech plus which engine produced it. Blocking; safe from any thread, with or without an event loop."""
         spoken, voice, lang = self._resolve(text, language)
         if not spoken:
             return None
-        if (audio := self._edge(spoken, voice)) is not None:
-            return SpeechAudio(audio, "edge-tts", voice, spoken)
-        if (audio := self._fallback(spoken, lang)) is not None:
-            log.info("TTS served by gTTS fallback (%s, %d bytes)", lang, len(audio))
-            return SpeechAudio(audio, "gtts", f"gtts-{lang}", spoken)
+        online = self.offline is None or time.monotonic() >= self._online_retry_at
+        if online:
+            if (audio := self._edge(spoken, voice)) is not None:
+                return SpeechAudio(audio, "edge-tts", voice, spoken)
+            if (audio := self._fallback(spoken, lang)) is not None:
+                log.info("TTS served by gTTS fallback (%s, %d bytes)", lang, len(audio))
+                return SpeechAudio(audio, "gtts", f"gtts-{lang}", spoken)
+            if self.offline is not None:  # probably no internet: go straight to the local voice for a while
+                self._online_retry_at = time.monotonic() + self.offline_cooldown_s
+        if (audio := self._offline(spoken, lang)) is not None:
+            log.info("TTS served by the offline engine (%s, %d bytes)", lang, len(audio))
+            return SpeechAudio(audio, "windows-sapi", f"sapi-{lang}", spoken, "audio/wav")
         return None
 
     def synthesize(self, text: str, language: str | None = None) -> bytes | None:

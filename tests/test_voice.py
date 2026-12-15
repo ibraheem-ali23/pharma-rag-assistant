@@ -14,13 +14,12 @@ from typing import Any
 import aiohttp
 import edge_tts
 import pytest
-from google.genai import types
 
 import src.voice.audio_handler as audio_handler
 from conftest import FakeLLM
-from src.rag.llm import LLMQuotaError
+from src.rag.llm import LLMQuotaError, MediaPart
 from src.voice.audio_handler import (
-    STT_PROMPT, TRANSCRIPTION_SCHEMA, VOICES, AudioError, SpeechToText, TextToSpeech, clean_for_speech,
+    STT_PROMPT, TRANSCRIPTION_SCHEMA, VOICES, AudioError, GeminiTranscriber, SpeechToText, TextToSpeech, clean_for_speech,
     clean_transcript, gtts_synthesize, inspect_wav, is_mp3, resolve_audio_mime, sniff_audio_mime, validate_audio,
     voice_for,
 )
@@ -63,6 +62,11 @@ class FakeFallback:
         if self.error is not None:
             raise self.error
         return self.audio
+
+
+def gemini_stt(llm: Any) -> SpeechToText:
+    """STT_PROVIDER=gemini pipeline over a fake LLM (client or lazy provider)."""
+    return SpeechToText(GeminiTranscriber(llm))
 
 
 def transcription_llm(transcript: str, language: str = "en", no_speech: bool = False) -> FakeLLM:
@@ -228,17 +232,17 @@ def test_tts_async_api() -> None:
 
 def test_stt_sends_audio_to_gemini_and_returns_english_transcript() -> None:
     llm = transcription_llm("  What are the main side effects   of Augmentin? ")
-    t = SpeechToText(llm).transcribe(wav_bytes(), "question.wav", "audio/wav")
+    t = gemini_stt(llm).transcribe(wav_bytes(), "question.wav", "audio/wav")
     assert t.text == "What are the main side effects of Augmentin?"
     assert t.language == "en" and t.mime_type == "audio/wav"
 
     call = llm.calls[-1]
     assert call["system"] == STT_PROMPT and "NEVER translate" in call["system"]
     assert call["schema"] is TRANSCRIPTION_SCHEMA
-    audio_parts = [p for p in call["parts"] if isinstance(p, types.Part)]
+    audio_parts = [p for p in call["parts"] if isinstance(p, MediaPart)]
     assert len(audio_parts) == 1
-    assert audio_parts[0].inline_data.mime_type == "audio/wav"
-    assert audio_parts[0].inline_data.data == wav_bytes()
+    assert audio_parts[0].mime_type == "audio/wav"
+    assert audio_parts[0].data == wav_bytes()
 
 
 @pytest.mark.parametrize("transcript,language", [
@@ -249,7 +253,7 @@ def test_stt_sends_audio_to_gemini_and_returns_english_transcript() -> None:
 ])
 def test_stt_detects_language_from_the_transcript(transcript: str, language: str) -> None:
     # the model's own language label is ignored in favour of the project's detector on the transcript
-    t = SpeechToText(transcription_llm(transcript, language="en" if language == "ar" else "ar")).transcribe(wav_bytes())
+    t = gemini_stt(transcription_llm(transcript, language="en" if language == "ar" else "ar")).transcribe(wav_bytes())
     assert t.text == transcript and t.language == language
 
 
@@ -261,7 +265,7 @@ def test_stt_accepts_a_lazy_llm_provider() -> None:
         calls.append(1)
         return llm
 
-    stt = SpeechToText(provider)
+    stt = gemini_stt(provider)
     with pytest.raises(AudioError):
         stt.transcribe(b"")
     assert calls == []  # the Gemini client is not even created for invalid audio
@@ -276,13 +280,13 @@ def test_stt_accepts_a_lazy_llm_provider() -> None:
 def test_stt_rejects_empty_or_unsupported_audio(data: bytes, filename: str, content_type: str | None) -> None:
     llm = transcription_llm("unused")
     with pytest.raises(AudioError):
-        SpeechToText(llm).transcribe(data, filename, content_type)
+        gemini_stt(llm).transcribe(data, filename, content_type)
     assert llm.calls == []
 
 
 def test_stt_rejects_oversized_audio() -> None:
     with pytest.raises(AudioError, match="too large"):
-        SpeechToText(transcription_llm("x")).transcribe(b"RIFF" + b"\x00" * (11 * 1024 * 1024))
+        gemini_stt(transcription_llm("x")).transcribe(b"RIFF" + b"\x00" * (11 * 1024 * 1024))
 
 
 @pytest.mark.parametrize("reply", [
@@ -292,7 +296,7 @@ def test_stt_rejects_oversized_audio() -> None:
 ])
 def test_stt_no_speech_raises(reply: dict[str, Any]) -> None:
     with pytest.raises(AudioError, match="no speech"):
-        SpeechToText(FakeLLM(reply)).transcribe(wav_bytes())
+        gemini_stt(FakeLLM(reply)).transcribe(wav_bytes())
 
 
 def test_stt_propagates_quota_errors() -> None:
@@ -300,7 +304,7 @@ def test_stt_propagates_quota_errors() -> None:
         raise LLMQuotaError("429 RESOURCE_EXHAUSTED per day")
 
     with pytest.raises(LLMQuotaError):
-        SpeechToText(FakeLLM(exhausted)).transcribe(wav_bytes())
+        gemini_stt(FakeLLM(exhausted)).transcribe(wav_bytes())
 
 
 @pytest.mark.parametrize("data,mime", [
@@ -452,7 +456,7 @@ def test_validate_audio_accepts_usable_recordings(data: bytes, mime: str) -> Non
 def test_stt_rejects_short_or_silent_wav_without_calling_gemini(data: bytes) -> None:
     llm = transcription_llm("Thank you.")  # what a model might hallucinate on silence
     with pytest.raises(AudioError):
-        SpeechToText(llm).transcribe(data, "question.wav", "audio/wav")
+        gemini_stt(llm).transcribe(data, "question.wav", "audio/wav")
     assert llm.calls == []
 
 
@@ -479,13 +483,13 @@ def test_clean_transcript(raw: str, clean: str) -> None:
 
 
 def test_stt_cleans_model_extras_from_the_transcript() -> None:
-    t = SpeechToText(transcription_llm('Transcript: "**What is the dose of Panadol?**"')).transcribe(wav_bytes())
+    t = gemini_stt(transcription_llm('Transcript: "**What is the dose of Panadol?**"')).transcribe(wav_bytes())
     assert t.text == "What is the dose of Panadol?"
 
 
 def test_stt_no_speech_error_is_bilingual() -> None:
     with pytest.raises(AudioError, match="no speech") as exc:
-        SpeechToText(transcription_llm("[silence]")).transcribe(wav_bytes())
+        gemini_stt(transcription_llm("[silence]")).transcribe(wav_bytes())
     assert "لم يتم التعرّف" in exc.value.message_ar
 
 
