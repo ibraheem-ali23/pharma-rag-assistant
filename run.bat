@@ -1,5 +1,6 @@
 @echo off
-rem PharmaLens one-click launcher (Windows): starts the server and opens http://127.0.0.1:8000 in the browser.
+rem PharmaLens one-click launcher (Windows): starts the local model server (llama.cpp, 127.0.0.1:11434),
+rem then starts PharmaLens and opens http://127.0.0.1:8000 in the browser.
 setlocal
 cd /d "%~dp0"
 if not exist ".venv\Scripts\activate.bat" (

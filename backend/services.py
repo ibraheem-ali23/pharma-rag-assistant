@@ -9,11 +9,14 @@ from dataclasses import dataclass, field
 from backend.schemas import DrugInfo
 from src.config import Settings, get_settings
 from src.indexing.hybrid_index import HybridIndex
-from src.ingestion.uploader import LeafletUploader
+from src.ingestion.uploader import LeafletUploader, OcrEngine
+from src.ingestion.windows_ocr import default_ocr
 from src.rag.engine import PharmaLensEngine
-from src.rag.llm import GeminiClient, LLMClient
+from src.rag.llm import LLMClient, LLMError, create_llm, describe_llm
 from src.text_utils import contains_arabic, normalize_for_match
-from src.voice.audio_handler import SpeechToText, TextToSpeech
+from src.voice.audio_handler import GeminiTranscriber, SpeechToText, TextToSpeech, Transcriber
+from src.voice.sapi_tts import default_offline_synth
+from src.voice.whisper_stt import WhisperTranscriber
 
 log = logging.getLogger(__name__)
 
@@ -26,6 +29,7 @@ class Services:
     tts: TextToSpeech
     settings: Settings
     llm: LLMClient | None = None
+    ocr: OcrEngine | None = None
     upload_lock: threading.Lock = field(default_factory=threading.Lock)  # index appends are serialized
 
     @property
@@ -34,7 +38,33 @@ class Services:
 
     @property
     def model_name(self) -> str:
-        return self.llm.model if self.llm is not None else self.settings.gemini_model
+        if self.llm is not None:
+            return self.llm.model
+        return {"llamacpp": self.settings.llama_model_name, "ollama": self.settings.ollama_model,
+                "gemini": self.settings.gemini_model}[self.settings.llm_provider]
+
+    @property
+    def model_label(self) -> str:
+        """e.g. 'Local: qwen2.5:3b (Ollama)' for the status badge."""
+        return describe_llm(self.llm, self.settings)
+
+    @property
+    def ocr_engine(self) -> str | None:
+        """Who reads leaflet photos / scans: local Windows OCR, else the cloud model if it reads images."""
+        if self.ocr is not None:
+            return str(getattr(self.ocr, "label", None) or self.ocr.name)
+        if getattr(self.llm, "accepts_images", False):
+            return f"{self.model_name} (cloud vision)"
+        return None
+
+    @property
+    def stt_engine(self) -> str:
+        return str(getattr(self.stt.transcriber, "label", None) or self.stt.transcriber.name)
+
+    def llm_reachable(self) -> bool | None:
+        """True/False for a local server (cheap ping), None when not applicable (cloud or no model)."""
+        ping = getattr(self.llm, "is_running", None)
+        return bool(ping()) if callable(ping) else None
 
     # ------------------------------------------------------------------ knowledge-base catalog
     def drug_catalog(self, query: str | None = None) -> list[DrugInfo]:
@@ -75,21 +105,54 @@ class Services:
         return drugs
 
 
-def build_services(settings: Settings | None = None) -> Services:
+def build_transcriber(settings: Settings, llm_provider: object) -> Transcriber:
+    if settings.stt_provider == "gemini":
+        return GeminiTranscriber(llm_provider)  # type: ignore[arg-type]
+    return WhisperTranscriber(settings.whisper_model, compute_type=settings.whisper_compute_type,
+                              beam_size=settings.whisper_beam_size)
+
+
+def warm_up(services: Services) -> None:
+    """Load the local models in the background so the first question / recording is not a cold start."""
+    def run() -> None:
+        warm = getattr(services.llm, "warm_up", None)
+        if callable(warm):
+            try:
+                log.info("warmed up %s in %.1fs", services.model_label, warm())
+            except LLMError as exc:
+                log.warning("could not warm up the answer model: %s", exc)
+        load = getattr(services.stt.transcriber, "load", None)
+        if callable(load):
+            try:
+                load()
+            except Exception as exc:  # e.g. first-time model download while offline
+                log.warning("could not preload the speech model: %s", exc)
+
+    threading.Thread(target=run, name="warm-up", daemon=True).start()
+
+
+def build_services(settings: Settings | None = None, warm: bool = True) -> Services:
     """Load the persisted hybrid index (Chroma + BM25) and wire the RAG, upload and voice services."""
     settings = settings or get_settings()
     if not HybridIndex.exists():
         raise RuntimeError("Index not found in data/index — run scripts/build_index.py first.")
     index = HybridIndex.load()
-    llm: LLMClient | None = GeminiClient() if settings.gemini_api_key else None
+    llm = create_llm(settings)
     if llm is None:
-        log.warning("GEMINI_API_KEY is not set: guardrails and search work, answers/voice/OCR will be unavailable")
+        log.warning("No answer model configured: guardrails and search work, answers/OCR will be unavailable")
     engine = PharmaLensEngine(index=index, llm=llm)
-    return Services(
+    ocr = default_ocr()
+    services = Services(
         engine=engine,
-        uploader=LeafletUploader(index, llm=llm),
-        stt=SpeechToText(lambda: engine.llm),
-        tts=TextToSpeech(),
+        uploader=LeafletUploader(index, llm=llm, ocr=ocr),
+        stt=SpeechToText(build_transcriber(settings, lambda: engine.llm)),
+        tts=TextToSpeech(offline=default_offline_synth()),
         settings=settings,
         llm=llm,
+        ocr=ocr,
     )
+    log.info("answers: %s | OCR: %s | speech-to-text: %s | offline TTS: %s", services.model_label,
+             services.ocr_engine, services.stt_engine, "on" if services.tts.offline is not None else "off")
+    if warm:
+        warm_up(services)
+    return services

@@ -4,7 +4,7 @@
  *   GET  /drugs[?q=]      knowledge-base explorer
  *   POST /chat            text questions (optional spoken answer)
  *   POST /voice-chat      microphone questions, recorded and encoded here as 16 kHz mono PCM WAV
- *   POST /tts             "Listen" on any answer (no Gemini quota)
+ *   POST /tts             "Listen" on any answer (no LLM call)
  *   POST /upload-leaflet  PDF / photo leaflets, with upload progress
  *
  * Every string that comes from the model, a leaflet or the user is HTML-escaped before it reaches the DOM.
@@ -353,7 +353,7 @@
 
   const els = {
     app: $("#app"), sidebar: $("#sidebar"), scrim: $("#scrim"),
-    statusPill: $("#statusPill"), statusText: $("#statusText"),
+    statusPill: $("#statusPill"), statusText: $("#statusText"), modelChip: $("#modelChip"),
     themeToggle: $("#themeToggle"), sidebarToggle: $("#sidebarToggle"), newChat: $("#newChatBtn"),
     welcome: $("#welcome"), suggestions: $("#suggestions"), messages: $("#messages"), scroll: $("#chatScroll"),
     composer: $("#composer"), input: $("#queryInput"), send: $("#sendBtn"), mic: $("#micBtn"),
@@ -399,11 +399,24 @@
       const h = await request("/health");
       els.statusPill.dataset.state = "online";
       els.statusText.innerHTML = `<b>${fmtInt(h.drugs_indexed)}</b> drugs<span class="long"> · <b>${fmtInt(h.total_chunks)}</b> chunks</span>`;
-      els.statusPill.title = `Online · answers: ${h.model}${h.llm_configured ? "" : " (no API key)"} · embeddings: ${h.embedding_model}`;
+      const local = h.provider !== "gemini";
+      const down = h.llm_reachable === false;
+      els.modelChip.hidden = false;
+      els.modelChip.textContent = down ? `${h.model_label} · not running` : h.model_label;
+      els.modelChip.dataset.local = String(local);
+      els.modelChip.dataset.reachable = String(!down);
+      els.statusPill.title = [
+        `Online · answers: ${h.model_label}${h.llm_configured ? "" : " (not configured)"}${down ? " — model server not running (start with run.bat)" : ""}`,
+        h.ocr_engine ? `leaflet OCR: ${h.ocr_engine}` : "",
+        `speech-to-text: ${h.stt_engine}`,
+        `offline voice: ${h.offline_tts ? "ready" : "unavailable"}`,
+        `embeddings: ${h.embedding_model}`,
+      ].filter(Boolean).join(" · ");
       return h;
     } catch {
       els.statusPill.dataset.state = "offline";
       els.statusText.textContent = "Backend offline";
+      els.modelChip.hidden = true;
       els.statusPill.title = "The server is not reachable — click to retry";
       return null;
     }
@@ -680,7 +693,7 @@
 
     const slot = $(".audio-slot", row);
     if (data.audio_mp3_b64) {
-      mountPlayer(slot, base64ToBlob(data.audio_mp3_b64), data.tts_engine, state.autoplay);
+      mountPlayer(slot, base64ToBlob(data.audio_mp3_b64, data.audio_mime || "audio/mpeg"), data.tts_engine, state.autoplay);
     } else {
       mountListenButton(slot, data.answer, lang);
     }
@@ -739,6 +752,8 @@
     if (state.audio) { state.audio.pause(); state.audio = null; }
   }
 
+  const ENGINE_LABELS = { "edge-tts": "Neural", gtts: "gTTS", "windows-sapi": "Offline" };
+
   function mountPlayer(slot, blob, engine, autoplay) {
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
@@ -747,7 +762,7 @@
       <button type="button" class="player-btn" aria-label="Play">${icon("play")}</button>
       <div class="player-track" role="slider" aria-label="Seek" tabindex="0"><div class="player-fill"></div></div>
       <span class="player-time">0:00</span>
-      ${engine ? `<span class="player-engine" title="Speech engine">${escapeHtml(engine === "gtts" ? "gTTS" : "Neural")}</span>` : ""}`);
+      ${engine ? `<span class="player-engine" title="Speech engine">${escapeHtml(ENGINE_LABELS[engine] || engine)}</span>` : ""}`);
     slot.replaceChildren(p);
     const btn = $(".player-btn", p), fill = $(".player-fill", p), time = $(".player-time", p), track = $(".player-track", p);
     const paint = () => {

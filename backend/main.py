@@ -1,8 +1,8 @@
 """PharmaLens FastAPI backend.
 
 The hybrid index and RAG engine are loaded ONCE in the lifespan handler and shared by every request.
-Endpoints are plain `def` functions: FastAPI runs them in its threadpool, so blocking work (embeddings,
-Gemini, edge-tts / gTTS) never stalls the event loop. The single-page web app in `frontend/` is served at `/`
+Endpoints are plain `def` functions: FastAPI runs them in its threadpool, so blocking work (embeddings, the
+local model server, Windows OCR, faster-whisper, edge-tts / gTTS / SAPI) never stalls the event loop. The single-page web app in `frontend/` is served at `/`
 (assets under `/static`), so one server is all the project needs.
 
 Run:  uvicorn backend.main:app --host 127.0.0.1 --port 8000   ->   open http://127.0.0.1:8000
@@ -41,14 +41,16 @@ UPLOAD_EXTENSIONS: frozenset[str] = frozenset({".pdf", *IMAGE_MIME})
 
 MESSAGES: dict[str, tuple[str, str]] = {
     "quota_exhausted": (
-        "PharmaLens has reached today's free AI usage limit (Gemini quota). Safety checks and the drug list still "
-        "work — please try the question again later or tomorrow.",
+        "PharmaLens has reached today's cloud AI usage limit (Gemini quota). Safety checks and the drug list still "
+        "work — please try the question again later, or switch to the local model (LLM_PROVIDER=llamacpp).",
         "وصل PharmaLens إلى حد الاستخدام اليومي المجاني لخدمة الذكاء الاصطناعي. ما زالت فحوصات الأمان وقائمة "
         "الأدوية تعمل — يُرجى إعادة المحاولة لاحقًا أو غدًا.",
     ),
     "llm_unavailable": (
-        "The answer service is temporarily unavailable. Please try again in a moment.",
-        "خدمة الإجابة غير متاحة مؤقتًا. يُرجى المحاولة مرة أخرى بعد قليل.",
+        "The local answer model is not available right now (is the model server running? start PharmaLens with "
+        "run.bat). Please try again in a moment.",
+        "نموذج الإجابة المحلي غير متاح حاليًا (هل خادم النموذج يعمل؟ شغّل PharmaLens باستخدام run.bat). "
+        "يُرجى المحاولة مرة أخرى بعد قليل.",
     ),
     "bad_audio": ("The recording could not be used: {detail}.", "تعذّر استخدام التسجيل الصوتي: {detail}."),
     "bad_upload": ("The leaflet could not be indexed: {detail}.", "تعذّرت فهرسة النشرة: {detail}."),
@@ -88,7 +90,7 @@ def error_response(code: str, detail: str = "", transcript: str | None = None,
 def _register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(LLMQuotaError)
     async def _quota(_: Request, exc: LLMQuotaError) -> JSONResponse:
-        log.warning("Gemini quota exhausted: %s", str(exc)[:200])
+        log.warning("LLM quota exhausted: %s", str(exc)[:200])
         return error_response("quota_exhausted")
 
     @app.exception_handler(LLMError)
@@ -142,14 +144,18 @@ def _engine_error_code(result: RAGResponse) -> str | None:
     return "quota_exhausted" if result.error == "quota_exhausted" else "llm_unavailable"
 
 
-def _speak(services: Services, result: RAGResponse, timings: dict[str, int]) -> tuple[str | None, str | None]:
-    """(base64 MP3, engine name) of the spoken answer, or (None, None) if every TTS engine failed."""
+def _speak(services: Services, result: RAGResponse, timings: dict[str, int]) -> dict[str, str | None]:
+    """Response fields of the spoken answer (base64 audio, MIME type, engine), all None if every engine failed."""
     t0 = time.perf_counter()
     speech = services.tts.synthesize_audio(result.answer, result.language)
     timings["tts"] = int((time.perf_counter() - t0) * 1000)
     if speech is None:
-        return None, None
-    return base64.b64encode(speech.data).decode("ascii"), speech.engine
+        return NO_AUDIO
+    return {"audio_mp3_b64": base64.b64encode(speech.data).decode("ascii"), "audio_mime": speech.mime_type,
+            "tts_engine": speech.engine}
+
+
+NO_AUDIO: dict[str, str | None] = {"audio_mp3_b64": None, "audio_mime": None, "tts_engine": None}
 
 
 def _chat_payload(result: RAGResponse, session_id: str, timings: dict[str, int]) -> dict[str, object]:
@@ -181,15 +187,15 @@ def create_app(services_factory: Callable[[], Services] = build_services) -> Fas
         t0 = time.perf_counter()
         services = services_factory()
         app.state.services = services
-        log.info("PharmaLens ready in %.1fs: %d drugs, %d chunks, model %s", time.perf_counter() - t0,
-                 len(services.index.drugs()), len(services.index.chunks), services.model_name)
+        log.info("PharmaLens ready in %.1fs: %d drugs, %d chunks, %s", time.perf_counter() - t0,
+                 len(services.index.drugs()), len(services.index.chunks), services.model_label)
         yield
 
     app = FastAPI(
         title="PharmaLens API",
-        description="Bilingual (Arabic/English) drug-leaflet assistant: grounded RAG chat, voice chat and live "
-                    "leaflet uploads. Educational use only — not medical advice.",
-        version="3.1.0",
+        description="Bilingual (Arabic/English) drug-leaflet assistant running on a local LLM (llama.cpp): grounded "
+                    "RAG chat, voice chat and live leaflet uploads. Educational use only — not medical advice.",
+        version="4.0.0",
         lifespan=lifespan,
     )
     _register_error_handlers(app)
@@ -204,9 +210,16 @@ def create_app(services_factory: Callable[[], Services] = build_services) -> Fas
         return HealthResponse(
             drugs_indexed=len(index.drugs()),
             total_chunks=len(index.chunks),
+            provider=services.settings.llm_provider,
             model=services.model_name,
-            fallback_model=services.settings.gemini_fallback_model,
+            model_label=services.model_label,
+            ocr_engine=services.ocr_engine,
+            fallback_model=services.settings.gemini_fallback_model if services.settings.llm_provider == "gemini"
+            else None,
             llm_configured=services.llm is not None,
+            llm_reachable=services.llm_reachable(),
+            stt_engine=services.stt_engine,
+            offline_tts=services.tts.offline is not None,
             embedding_model=str(manifest.get("embedding_model", index.embedder.model_name)),
             source_types=source_types,
         )
@@ -226,9 +239,8 @@ def create_app(services_factory: Callable[[], Services] = build_services) -> Fas
         result = services.engine.ask(req.query, session_id=req.session_id)
         timings["rag"] = result.latency_ms
         _raise_for_engine_error(result)
-        audio, engine = _speak(services, result, timings) if req.include_audio else (None, None)
-        return ChatResponse(**_chat_payload(result, req.session_id, timings),  # type: ignore[arg-type]
-                            audio_mp3_b64=audio, tts_engine=engine,
+        audio = _speak(services, result, timings) if req.include_audio else NO_AUDIO
+        return ChatResponse(**_chat_payload(result, req.session_id, timings), **audio,  # type: ignore[arg-type]
                             latency_ms=int((time.perf_counter() - t0) * 1000))
 
     @app.post("/voice-chat", response_model=VoiceChatResponse, responses=ERROR_RESPONSES, tags=["chat"])
@@ -250,21 +262,21 @@ def create_app(services_factory: Callable[[], Services] = build_services) -> Fas
         timings["rag"] = result.latency_ms
         if code := _engine_error_code(result):  # keep what was heard, so the UI can retry it as text
             return error_response(code, transcript=transcription.text)
-        spoken, engine = _speak(services, result, timings) if include_audio else (None, None)
-        return VoiceChatResponse(**_chat_payload(result, session_id, timings),  # type: ignore[arg-type]
+        spoken = _speak(services, result, timings) if include_audio else NO_AUDIO
+        return VoiceChatResponse(**_chat_payload(result, session_id, timings), **spoken,  # type: ignore[arg-type]
                                  transcript=transcription.text, transcript_language=transcription.language,
-                                 audio_mp3_b64=spoken, tts_engine=engine,
                                  latency_ms=int((time.perf_counter() - t0) * 1000))
 
     @app.post("/tts", response_class=Response, tags=["chat"],
-              responses={200: {"content": {"audio/mpeg": {}}, "description": "MP3 speech"},
+              responses={200: {"content": {"audio/mpeg": {}, "audio/wav": {}},
+                                "description": "MP3 speech (WAV from the offline voice)"},
                          503: {"model": ErrorResponse}})
     def tts(req: TTSRequest, services: ServicesDep) -> Response:
-        """Speak any answer on demand (the web app's "Listen" button). Uses no Gemini quota."""
+        """Speak any answer on demand (the web app's "Listen" button). Uses no LLM."""
         speech = services.tts.synthesize_audio(req.text, req.language)
         if speech is None:
             return error_response("tts_unavailable")
-        return Response(content=speech.data, media_type="audio/mpeg",
+        return Response(content=speech.data, media_type=speech.mime_type,
                         headers={"X-TTS-Engine": speech.engine, "Cache-Control": "no-store"})
 
     @app.post("/upload-leaflet", response_model=UploadResponse, responses=ERROR_RESPONSES, tags=["knowledge base"])

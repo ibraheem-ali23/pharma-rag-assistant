@@ -23,9 +23,17 @@ class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
     drugs_indexed: int
     total_chunks: int
-    model: str = Field(description="Gemini model currently answering (the fallback once the primary is exhausted)")
+    provider: Literal["llamacpp", "ollama", "gemini"] = Field(
+        description="llamacpp (default) / ollama = local model on this machine; gemini = optional cloud")
+    model: str = Field(description="model currently answering (Gemini: the fallback once the primary is exhausted)")
+    model_label: str = Field(description="display label, e.g. 'Local: Qwen2.5-1.5B-Instruct-Q4_K_M (llama.cpp)'")
+    ocr_engine: str | None = Field(default=None, description="reads scanned / photographed leaflets, e.g. "
+                                                             "'Windows OCR (ar-SA, en-US)'")
     fallback_model: str | None = None
     llm_configured: bool
+    llm_reachable: bool | None = Field(default=None, description="local server answering (None for cloud)")
+    stt_engine: str = Field(description="speech-to-text engine, e.g. 'faster-whisper small (int8)'")
+    offline_tts: bool = Field(default=False, description="an offline voice is available if the internet drops")
     embedding_model: str
     source_types: dict[str, int] = Field(default_factory=dict, description="chunk count per source type")
 
@@ -85,8 +93,11 @@ class ChatResponse(BaseModel):
     session_id: str
     latency_ms: int = Field(description="end-to-end server time for this request")
     timings_ms: dict[str, int] = Field(default_factory=dict, description="per-stage times: stt, rag, tts")
-    audio_mp3_b64: str | None = Field(default=None, description="spoken answer (MP3, base64); null if unavailable")
-    tts_engine: Literal["edge-tts", "gtts"] | None = Field(default=None, description="engine that spoke the answer")
+    audio_mp3_b64: str | None = Field(default=None, description="spoken answer (base64, MP3 or WAV per audio_mime; "
+                                                                "the name is kept for compatibility); null if unavailable")
+    audio_mime: str | None = Field(default=None, description="audio/mpeg (edge-tts, gTTS) or audio/wav (offline)")
+    tts_engine: Literal["edge-tts", "gtts", "windows-sapi"] | None = Field(default=None,
+                                                                         description="engine that spoke the answer")
 
 
 class VoiceChatResponse(ChatResponse):

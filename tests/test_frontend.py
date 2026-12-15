@@ -28,7 +28,7 @@ DEMO_QUERIES = [
 def stub_services() -> SimpleNamespace:
     """Just enough of `Services` for the lifespan log line; the web app routes never touch the index."""
     index = SimpleNamespace(drugs=lambda: ["acetaminophen"], chunks={"c1": object()})
-    return SimpleNamespace(index=index, model_name="fake-llm")
+    return SimpleNamespace(index=index, model_name="fake-llm", model_label="Local: fake-llm (Ollama)")
 
 
 @pytest.fixture(scope="module")
@@ -209,6 +209,8 @@ def test_launcher_starts_one_server_waits_for_health_then_opens_browser(monkeypa
     launch = load_launcher()
     started: list[list[str]] = []
     opened: list[str] = []
+    model_servers: list[str] = []
+    monkeypatch.setattr(launch, "start_local_llm", lambda: model_servers.append("started") or None)
 
     class FakeServer:
         def __init__(self, cmd: list[str], **_: Any) -> None:
@@ -231,6 +233,45 @@ def test_launcher_starts_one_server_waits_for_health_then_opens_browser(monkeypa
     assert launch.main() == 0
     assert len(started) == 1 and started[0][-5:] == ["backend.main:app", "--host", "127.0.0.1", "--port", "8000"]
     assert "streamlit" not in " ".join(started[0]) and opened == ["http://127.0.0.1:8000"]
+    assert model_servers == ["started"]                      # the local model server is started first
+
+
+def test_launcher_stops_the_model_server_it_started(monkeypatch: pytest.MonkeyPatch) -> None:
+    launch = load_launcher()
+    stopped: list[object] = []
+    model_proc = object()
+
+    class FakeServer:
+        def __init__(self, cmd: list[str], **_: Any) -> None:
+            self.interrupted = False
+
+        def poll(self) -> None:
+            return None
+
+        def wait(self, timeout: float | None = None) -> int:
+            if not self.interrupted:  # the first wait is the user pressing Ctrl+C; cleanup waits succeed
+                self.interrupted = True
+                raise KeyboardInterrupt
+            return 0
+
+        def terminate(self) -> None: ...
+
+    health = iter([False, True])
+    monkeypatch.setattr(launch, "is_healthy", lambda _: next(health))
+    monkeypatch.setattr(launch, "start_local_llm", lambda: model_proc)
+    monkeypatch.setattr(launch, "stop_server", stopped.append)
+    monkeypatch.setattr(launch.subprocess, "Popen", FakeServer)
+    monkeypatch.setattr(launch.webbrowser, "open", lambda url, new=0: None)
+    monkeypatch.setattr(sys, "argv", ["launch.py", "--no-browser"])
+    assert launch.main() == 0 and stopped == [model_proc]
+
+
+def test_launcher_can_skip_the_model_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    launch = load_launcher()
+    monkeypatch.setattr(launch, "is_healthy", lambda url: True)
+    monkeypatch.setattr(launch, "start_local_llm", lambda: pytest.fail("must not start the model server"))
+    monkeypatch.setattr(sys, "argv", ["launch.py", "--no-browser", "--skip-llm"])
+    assert launch.main() == 0
 
 
 def test_launcher_reports_a_server_that_crashes_on_startup(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -244,6 +285,7 @@ def test_launcher_help_runs() -> None:
     out = subprocess.run([sys.executable, str(ROOT / "scripts" / "launch.py"), "--help"], capture_output=True,
                          text=True, timeout=30)
     assert out.returncode == 0 and "--no-browser" in out.stdout and "--port" in out.stdout
+    assert "--skip-llm" in out.stdout and "llama-server" in out.stdout
 
 
 @pytest.mark.parametrize("script", ["run.bat", "run.sh"])

@@ -1,4 +1,4 @@
-"""Phase 3: FastAPI backend — all endpoints over a private index copy, with mocked Gemini and TTS."""
+"""FastAPI backend — all endpoints over a private index copy, with a mocked LLM and TTS."""
 from __future__ import annotations
 
 import base64
@@ -16,16 +16,17 @@ from src.ingestion.uploader import LeafletUploader
 from src.rag.engine import PharmaLensEngine
 from src.rag.llm import LLMError, LLMQuotaError
 from src.rag.memory import ConversationMemory
-from src.voice.audio_handler import TRANSCRIPTION_SCHEMA, SpeechAudio, SpeechToText
+from src.voice.audio_handler import TRANSCRIPTION_SCHEMA, GeminiTranscriber, SpeechAudio, SpeechToText
 from test_uploader import TAMIFLU_TEXT, render_image, text_pdf
 from test_voice import wav_bytes
 
 GUARDRAIL_QUERY = "عندي صداع شديد ودوخة آخد دواء إيه؟"
 FAKE_MP3 = b"ID3\x04fake-mp3-bytes"
+FAKE_WAV = b"RIFF\x24\x00\x00\x00WAVEfmt fake-wav-bytes"
 
 
 class ScriptedLLM(FakeLLM):
-    """One fake Gemini for every service: transcription replies for STT, grounded answers for RAG."""
+    """One fake LLM for every service: transcription replies for STT, grounded answers for RAG."""
 
     def __init__(self) -> None:
         super().__init__(self._reply)
@@ -52,10 +53,14 @@ class FakeTTS:
         self.calls: list[tuple[str, str | None]] = []
         self.audio: bytes | None = FAKE_MP3
         self.engine = "edge-tts"
+        self.mime = "audio/mpeg"
+        self.offline = None
 
     def synthesize_audio(self, text: str, language: str | None = None) -> SpeechAudio | None:
         self.calls.append((text, language))
-        return SpeechAudio(self.audio, self.engine, "fake-voice", text) if self.audio else None  # type: ignore[arg-type]
+        if not self.audio:
+            return None
+        return SpeechAudio(self.audio, self.engine, "fake-voice", text, self.mime)  # type: ignore[arg-type]
 
 
 @pytest.fixture(scope="module")
@@ -74,7 +79,7 @@ def services(isolated_index, llm: ScriptedLLM, tts: FakeTTS) -> Services:
     return Services(
         engine=engine,
         uploader=LeafletUploader(isolated_index, llm=llm, uploads_dir=isolated_index.uploads_dir),
-        stt=SpeechToText(llm),
+        stt=SpeechToText(GeminiTranscriber(llm)),
         tts=tts,  # type: ignore[arg-type]
         settings=get_settings(),
         llm=llm,
@@ -102,6 +107,7 @@ def _reset_fakes(llm: ScriptedLLM, tts: FakeTTS) -> None:
     tts.calls.clear()
     tts.audio = FAKE_MP3
     tts.engine = "edge-tts"
+    tts.mime = "audio/mpeg"
 
 
 def assert_friendly_error(resp: Any, status: int, code: str) -> dict[str, Any]:
@@ -127,6 +133,11 @@ def test_health_reports_index_and_model(client: TestClient, isolated_index) -> N
     assert body["drugs_indexed"] == len(isolated_index.drugs()) >= 50
     assert body["total_chunks"] == len(isolated_index.chunks) > 1000
     assert body["model"] == "fake-llm" and body["llm_configured"] is True
+    settings = get_settings()
+    assert body["provider"] == settings.llm_provider and body["model_label"].endswith("fake-llm (llama.cpp)" if
+        settings.llm_provider == "llamacpp" else ")")
+    assert body["stt_engine"] == "gemini" and body["offline_tts"] is False
+    assert body["llm_reachable"] is None and body["ocr_engine"] == "fake-llm (cloud vision)"
     assert body["embedding_model"]
     assert body["source_types"]["openFDA"] > 1000
 
@@ -329,7 +340,7 @@ def test_voice_chat_accepts_every_supported_format(client: TestClient, llm: Scri
     resp = client.post("/voice-chat", files={"audio": (filename, data, content_type)}, data={"include_audio": "false"})
     assert resp.status_code == 200 and resp.json()["transcript"]
     expected = {"question.wav": "audio/wav", "question.mp3": "audio/mp3", "question.ogg": "audio/ogg"}
-    assert llm.calls[0]["parts"][0].inline_data.mime_type == expected.get(filename, "audio/webm")
+    assert llm.calls[0]["parts"][0].mime_type == expected.get(filename, "audio/webm")
 
 
 def test_voice_chat_reports_the_fallback_tts_engine(client: TestClient, tts: FakeTTS) -> None:
@@ -447,3 +458,30 @@ def test_unexpected_errors_never_leak_tracebacks(services: Services, monkeypatch
         resp = c.post("/chat", json={"query": "What is the dose of Panadol?"})
     assert_friendly_error(resp, 500, "internal_error")
     assert "secret" not in resp.text and "engine.py" not in resp.text
+
+
+def test_offline_voice_is_returned_as_wav_with_its_mime_type(client: TestClient, tts: FakeTTS) -> None:
+    tts.audio, tts.engine, tts.mime = FAKE_WAV, "windows-sapi", "audio/wav"
+    body = client.post("/chat", json={"query": "What is the dose of Panadol?", "include_audio": True}).json()
+    assert body["tts_engine"] == "windows-sapi" and body["audio_mime"] == "audio/wav"
+    assert base64.b64decode(body["audio_mp3_b64"]) == FAKE_WAV
+
+    resp = client.post("/tts", json={"text": "Panadol dose.", "language": "en"})
+    assert resp.status_code == 200 and resp.headers["content-type"] == "audio/wav"
+    assert resp.headers["X-TTS-Engine"] == "windows-sapi" and resp.content == FAKE_WAV
+
+
+def test_chat_reports_mp3_mime_for_online_voices(client: TestClient) -> None:
+    body = client.post("/chat", json={"query": "What is the dose of Panadol?", "include_audio": True}).json()
+    assert body["audio_mime"] == "audio/mpeg" and body["tts_engine"] == "edge-tts"
+
+
+def test_local_model_down_returns_friendly_503(client: TestClient, llm: ScriptedLLM) -> None:
+    from src.rag.llamacpp_client import not_running_message
+    from src.rag.llm import LLMUnavailableError
+
+    llm.fail_with = LLMUnavailableError(not_running_message("http://127.0.0.1:11434"))
+    body = assert_friendly_error(client.post("/chat", json={"query": "What is the dose of Panadol?"}), 503,
+                                 "llm_unavailable")
+    assert "run.bat" in body["message"] and "run.bat" in body["message_ar"]
+    assert "11434" not in body["message"]  # internal URLs stay in the server log
