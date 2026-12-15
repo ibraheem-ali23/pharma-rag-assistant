@@ -20,9 +20,17 @@ _TOKEN_RE = re.compile(r"\w+", re.UNICODE)
 _PUNCT_RE = re.compile(r"[^\w\s]|_")  # also strips Arabic punctuation (؟ ، ؛)
 
 
+_EMPTY_REF_RE = re.compile(r"\s*\(\s*\)")  # "[see Warnings and Precautions ( )]": label numbers lost upstream
+
+
+def strip_empty_refs(text: str) -> str:
+    """Drop the empty "( )" left where openFDA labels had cross-reference numbers such as (5.1)."""
+    return _EMPTY_REF_RE.sub("", text)
+
+
 def clean_leaflet_text(text: str) -> str:
     """Strip HTML, decode entities, normalize unicode and whitespace."""
-    text = html.unescape(_TAG_RE.sub(" ", text))
+    text = strip_empty_refs(html.unescape(_TAG_RE.sub(" ", text)))
     text = unicodedata.normalize("NFKC", text)
     text = text.replace("\r", "\n").replace("•", "\n• ")
     text = _WS_RE.sub(" ", text)

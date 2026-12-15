@@ -17,7 +17,7 @@ from src.rag.prompts import (
 )
 from src.rag.query_analyzer import Intent, QueryAnalyzer, RAGQueryAnalysis
 from src.rag.retriever import RetrievedChunk, Retriever
-from src.text_utils import contains_arabic
+from src.text_utils import contains_arabic, strip_empty_refs
 
 log = logging.getLogger(__name__)
 EXCERPT_CHARS = 320
@@ -47,6 +47,33 @@ def strip_foreign_script(answer: str) -> str:
     if cleaned != answer:
         log.warning("removed CJK characters leaked into the answer")
     return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+
+
+# "safe" / "آمن" claims: a small model echoes the question ("هل ... آمن؟") as "it is considered safe".
+_SAFE_CLAIM_RE = re.compile(r"\b(?:safe|safely|آمن|آمنا|آمنًا|آمنة|بأمان)\b", re.IGNORECASE)
+_NEGATION_RE = re.compile(r"\b(?:not|never|no|غير|ليس|ليست|لا|لم)\b", re.IGNORECASE)
+_CLAUSE_RE = re.compile(r"[^.!?؟،;\n]+[.!?؟،;\n]*")
+_LEADING_BUT_RE = re.compile(r"^\s*(?:but|however|although|لكن|لكنه|ولكن|إلا أن|غير أن)\b[,،]?\s*", re.IGNORECASE)
+
+
+def remove_unsupported_safety_claims(answer: str, source_texts: list[str]) -> str:
+    """Drop clauses calling a medicine safe when no source uses that word (negated statements are kept)."""
+    if any(_SAFE_CLAIM_RE.search(t) for t in source_texts):
+        return answer
+    kept: list[str] = []
+    dropped = False
+    for clause in _CLAUSE_RE.findall(answer):
+        claim = _SAFE_CLAIM_RE.search(clause)
+        if claim and not _NEGATION_RE.search(clause[:claim.start()][-40:]):
+            dropped = True
+            continue
+        if dropped and not kept:
+            clause = _LEADING_BUT_RE.sub("", clause)  # "it is safe, but avoid ..." -> "avoid ..."
+        kept.append(clause)
+    if not dropped:
+        return answer
+    log.warning("removed an unsupported 'safe' claim from the answer")
+    return re.sub(r"[ \t]{2,}", " ", "".join(kept)).strip()
 
 
 @dataclass
@@ -161,6 +188,7 @@ class PharmaLensEngine:
                                error="quota_exhausted" if quota else "llm_unavailable", **base)
 
         answer = normalize_citations(strip_foreign_script(str(result.get("answer", ""))), sources)
+        answer = remove_unsupported_safety_claims(answer, [rc.chunk.text for rc in sources.values()])
         inline = _CITE_RE.findall(answer)
         listed = [f"S{n}" for s in result.get("used_sources", []) or [] for n in _CITE_NUM_RE.findall(str(s))]
         cited = [s for s in dict.fromkeys([*inline, *listed]) if s in sources]
@@ -201,7 +229,7 @@ class PharmaLensEngine:
         for sid, rc in sources.items():
             c = rc.chunk
             lines.append(f"[{sid}] drug={c.drug_generic} | section={c.section} | source={c.source_type}:{c.source_file}\n"
-                         f"{c.text}\n")
+                         f"{strip_empty_refs(c.text)}\n")
         # Repeated last: small local models follow the instructions closest to where they start writing.
         lines.append(ANSWER_INSTRUCTIONS[a.language])
         return ["\n".join(lines)]
@@ -221,7 +249,8 @@ class PharmaLensEngine:
     @staticmethod
     def _citation(sid: str, rc: RetrievedChunk) -> Citation:
         c = rc.chunk
-        excerpt = c.text if len(c.text) <= EXCERPT_CHARS else c.text[:EXCERPT_CHARS].rsplit(" ", 1)[0] + " …"
+        text = strip_empty_refs(c.text)
+        excerpt = text if len(text) <= EXCERPT_CHARS else text[:EXCERPT_CHARS].rsplit(" ", 1)[0] + " …"
         return Citation(sid, c.drug_generic, c.display_name, c.section, c.source_type, c.source_file, c.chunk_id, excerpt)
 
     @staticmethod

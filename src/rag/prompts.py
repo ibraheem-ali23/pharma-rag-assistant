@@ -40,17 +40,21 @@ Rules:
 6. For two or more drugs: cover each drug and state clearly whether the leaflets mention an interaction between
    them; if they do not, say so.
 7. If a PRODUCT NOTE is given, respect it (e.g. strength differences) and mention it when relevant to dosing.
-8. Be concise: at most about 150 words, short sentences or "- " bullet points.
+8. Be concise: at most about 150 words, short sentences or "- " bullet points. Never repeat a sentence.
+9. Never call a medicine "safe" unless a source says exactly that. For pregnancy, breast-feeding and other
+   safety questions, report the leaflet's own warnings and advice: when, for whom, and what to avoid.
 
 Reply as JSON: {{"found": true|false, "answer": "...", "used_sources": ["S1", ...]}}
 """
 
 ANSWER_INSTRUCTIONS: dict[str, str] = {
     "en": ("INSTRUCTIONS: Answer the USER QUESTION in English using only the SOURCES above. End every fact with its "
-           "citation like [S1]. If the sources do not answer it, set found=false."),
+           "citation like [S1]. Never call a medicine safe unless a source says so; state its warnings as written. "
+           "If the sources do not answer it, set found=false."),
     "ar": ("INSTRUCTIONS: أجب عن سؤال المستخدم باللغة العربية الفصحى فقط، مستخدمًا المصادر أعلاه فقط. "
            "ضع رقم المصدر بعد كل معلومة بهذا الشكل [S1]. "
-           "اكتب أسماء الأدوية والأرقام والوحدات كما هي. إذا لم تجد الإجابة في المصادر فاجعل found=false."),
+           "اكتب أسماء الأدوية والأرقام والوحدات كما هي. لا تقل إن الدواء آمن إلا إذا ذكرت المصادر ذلك صراحةً، "
+           "واذكر التحذيرات كما وردت، ولا تكرر الجمل. إذا لم تجد الإجابة في المصادر فاجعل found=false."),
 }
 
 # Appended when an answer to an Arabic question came back in English (small models follow English sources).

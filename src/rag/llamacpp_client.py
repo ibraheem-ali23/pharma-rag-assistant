@@ -44,6 +44,8 @@ def llamacpp_stats(model: str, body: dict[str, Any], wall_s: float) -> Generatio
     )
 
 
+REPEAT_PENALTY = 1.1
+
 class LlamaCppClient:
     """JSON-mode client for a local llama-server (implements `LLMClient`)."""
 
@@ -77,6 +79,7 @@ class LlamaCppClient:
             "stream": False,
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
+            "repeat_penalty": REPEAT_PENALTY,  # llama.cpp sampler option: stops small models looping a sentence
             "response_format": {"type": "json_schema", "json_schema": {"name": "reply", "schema": schema}},
         }
         last_error = ""

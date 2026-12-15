@@ -478,3 +478,44 @@ def test_engine_reports_quota_exhaustion(index) -> None:
 
     r = make_engine(index, FakeLLM(quota)).ask("What is the dose of Cataflam?")
     assert r.error == "quota_exhausted" and not r.found and "usage limit" in r.answer
+
+
+def test_empty_label_cross_references_are_removed() -> None:
+    from src.text_utils import clean_leaflet_text, strip_empty_refs
+
+    raw = "Anaphylactic reactions [see Warnings and Precautions ( )] and diarrhea [see Clinical Studies (  )] ."
+    assert strip_empty_refs(raw) == "Anaphylactic reactions [see Warnings and Precautions] and diarrhea [see Clinical Studies] ."
+    assert "( )" not in clean_leaflet_text(raw) and strip_empty_refs("dose (500 mg)") == "dose (500 mg)"
+
+
+def test_citation_excerpts_and_prompt_have_no_empty_references(index) -> None:
+    llm = FakeLLM({"found": True, "answer": "Diarrhea [S1].", "used_sources": ["S1"]})
+    r = make_engine(index, llm).ask("What are the side effects of Augmentin?")
+    assert "( )" not in llm.last_prompt
+    assert all("( )" not in c.excerpt for c in r.citations)
+
+
+@pytest.mark.parametrize("answer,expected", [
+    ("الدواء يُعتبر آمنًا أثناء الحمل، لكن يجب تجنب استخدامه بعد 30 أسبوعًا [S1].", "يجب تجنب استخدامه بعد 30 أسبوعًا [S1]."),
+    ("Diclofenac is considered safe in pregnancy. Avoid use from 30 weeks [S1].", "Avoid use from 30 weeks [S1]."),
+    ("Diclofenac is not safe after 30 weeks [S1].", "Diclofenac is not safe after 30 weeks [S1]."),
+    ("الدواء غير آمن بعد 30 أسبوعًا [S1].", "الدواء غير آمن بعد 30 أسبوعًا [S1]."),
+])
+def test_unsupported_safe_claims_are_removed(answer: str, expected: str) -> None:
+    from src.rag.engine import remove_unsupported_safety_claims
+
+    sources = ["Avoid use of NSAIDs in pregnant women at about 30 weeks gestation and later."]
+    assert remove_unsupported_safety_claims(answer, sources) == expected
+
+
+def test_safe_claim_backed_by_a_source_is_kept() -> None:
+    from src.rag.engine import remove_unsupported_safety_claims
+
+    assert remove_unsupported_safety_claims("Safe in adults [S1].", ["It is safe in adults."]) == "Safe in adults [S1]."
+
+
+def test_engine_strips_an_echoed_safety_claim(index) -> None:
+    llm = FakeLLM({"found": True, "answer": "الدواء يُعتبر آمنًا أثناء الحمل، لكن يجب تجنب استخدامه بعد 30 أسبوعًا [S1].",
+                   "used_sources": ["S1"]})
+    r = make_engine(index, llm).ask("هل كتافلام آمن أثناء الحمل؟")
+    assert r.found and "آمن" not in r.answer and r.answer.startswith("يجب تجنب")
