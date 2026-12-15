@@ -1,4 +1,5 @@
-"""Grounded RAG engine: analyze -> guard -> retrieve (metadata-filtered) -> generate (Gemini) -> verify citations."""
+"""Grounded RAG engine: analyze -> guard -> retrieve (metadata-filtered) -> generate (local Ollama by default)
+-> normalise and verify citations."""
 from __future__ import annotations
 
 import logging
@@ -7,18 +8,45 @@ import time
 from dataclasses import dataclass, field
 
 from src.indexing.hybrid_index import HybridIndex
-from src.rag.llm import ContentPart, GeminiClient, LLMClient, LLMError, LLMQuotaError
+from src.config import get_settings
+from src.rag.llm import ContentPart, LLMClient, LLMError, LLMQuotaError, create_llm
 from src.rag.memory import ConversationMemory, Turn
 from src.rag.prompts import (
-    ANSWER_SCHEMA, DISCLAIMER, EMERGENCY, LANGUAGE_NAMES, NOT_FOUND, OUT_OF_SCOPE, SYSTEM_PROMPT, UNSAFE_REFUSAL,
-    section_label,
+    ANSWER_INSTRUCTIONS, ANSWER_SCHEMA, ARABIC_ONLY_REMINDER, DISCLAIMER, EMERGENCY, LANGUAGE_NAMES, NOT_FOUND, OUT_OF_SCOPE, SYSTEM_PROMPT,
+    UNSAFE_REFUSAL, section_label,
 )
 from src.rag.query_analyzer import Intent, QueryAnalyzer, RAGQueryAnalysis
 from src.rag.retriever import RetrievedChunk, Retriever
+from src.text_utils import contains_arabic
 
 log = logging.getLogger(__name__)
 EXCERPT_CHARS = 320
 _CITE_RE = re.compile(r"\[(S\d+)\]")
+# Citation spellings small local models produce: [S1, S2] / [S1][S2] / (S1) / 【S1】 / [s 1] / [S١] / [Source 1]
+_CITE_GROUP_RE = re.compile(r"[\[(【]\s*((?:S|s|Source\s*|source\s*)\s*[0-9٠-٩]+(?:\s*[,،;/&و]\s*(?:S|s|Source\s*|source\s*)?\s*[0-9٠-٩]+)*)\s*[\])】]")
+_CITE_NUM_RE = re.compile(r"[0-9٠-٩]+")
+_ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+# Han / Kana / Hangul: never valid in an Arabic or English leaflet answer (a known small-Qwen leak)
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uff00-\uffef]+")
+
+
+def normalize_citations(answer: str, valid: set[str] | dict[str, object]) -> str:
+    """Rewrite every citation spelling to [S#] markers and drop ids that were never provided as sources."""
+    def fix(m: re.Match[str]) -> str:
+        ids = [f"S{int(n.translate(_ARABIC_DIGITS))}" for n in _CITE_NUM_RE.findall(m.group(1))]
+        return "".join(f"[{sid}]" for sid in dict.fromkeys(ids) if sid in valid)
+
+    text = _CITE_GROUP_RE.sub(fix, answer)
+    text = re.sub(r"[ \t]+(?=[.,،؛:!?؟])", "", text)  # no space left before punctuation after a dropped id
+    return re.sub(r"[ \t]{2,}", " ", text).strip()
+
+
+def strip_foreign_script(answer: str) -> str:
+    """Remove CJK runs a small multilingual model may leak into Arabic/English text."""
+    cleaned = _CJK_RE.sub("", answer)
+    if cleaned != answer:
+        log.warning("removed CJK characters leaked into the answer")
+    return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
 
 
 @dataclass
@@ -67,18 +95,20 @@ class PharmaLensEngine:
         index: HybridIndex | None = None,
         llm: LLMClient | None = None,
         memory: ConversationMemory | None = None,
-        top_k: int = 8,
+        top_k: int | None = None,
     ) -> None:
         self.index = index or HybridIndex.load()
         self.analyzer = QueryAnalyzer(self.index.resolver)
-        self.retriever = Retriever(self.index, top_k=top_k)
+        self.retriever = Retriever(self.index, top_k=top_k or get_settings().top_k)
         self.memory = memory or ConversationMemory(max_turns=5)
         self._llm = llm
 
     @property
     def llm(self) -> LLMClient:
-        if self._llm is None:  # created lazily so guardrail-only paths never need an API key
-            self._llm = GeminiClient()
+        if self._llm is None:  # created lazily so guardrail-only paths never need a model server
+            self._llm = create_llm(get_settings())
+            if self._llm is None:
+                raise LLMError("no answer model configured (see LLM_PROVIDER in .env.example)")
         return self._llm
 
     # ------------------------------------------------------------------ public API
@@ -112,12 +142,14 @@ class PharmaLensEngine:
             return RAGResponse(answer=self._not_found(a), found=False, notes=notes, **base)
 
         sources = {f"S{i}": c for i, c in enumerate(chunks, 1)}
+        system = SYSTEM_PROMPT.format(language_name=LANGUAGE_NAMES[lang])
+        prompt = self._build_prompt(a, sources, notes, session_id)
         try:
-            result = self.llm.generate_json(
-                SYSTEM_PROMPT.format(language_name=LANGUAGE_NAMES[lang]),
-                self._build_prompt(a, sources, notes, session_id),
-                ANSWER_SCHEMA,
-            )
+            result = self.llm.generate_json(system, prompt, ANSWER_SCHEMA)
+            if lang == "ar" and result.get("found") and not contains_arabic(str(result.get("answer", ""))):
+                # Small local models sometimes drift into the language of the (English) sources: ask once more.
+                log.info("answer to an Arabic question came back without Arabic text; regenerating in Arabic")
+                result = self.llm.generate_json(system, [*prompt, ARABIC_ONLY_REMINDER], ANSWER_SCHEMA)
         except LLMError as exc:
             log.error("generation failed: %s", exc)
             quota = isinstance(exc, LLMQuotaError)
@@ -128,8 +160,12 @@ class PharmaLensEngine:
             return RAGResponse(answer=msg, found=False, notes=notes, retrieved=chunks,
                                error="quota_exhausted" if quota else "llm_unavailable", **base)
 
-        answer = str(result.get("answer", "")).strip()
-        cited = [s for s in dict.fromkeys([*result.get("used_sources", []), *_CITE_RE.findall(answer)]) if s in sources]
+        answer = normalize_citations(strip_foreign_script(str(result.get("answer", ""))), sources)
+        inline = _CITE_RE.findall(answer)
+        listed = [f"S{n}" for s in result.get("used_sources", []) or [] for n in _CITE_NUM_RE.findall(str(s))]
+        cited = [s for s in dict.fromkeys([*inline, *listed]) if s in sources]
+        if answer and cited and not inline and result.get("found"):
+            answer += " " + "".join(f"[{s}]" for s in cited)  # keep the answer traceable in the UI
         found = bool(result.get("found")) and bool(cited) and bool(answer)
         if not answer or (result.get("found") and not cited):
             # Grounding check: an answer claiming facts without any valid source citation is discarded.
@@ -166,6 +202,8 @@ class PharmaLensEngine:
             c = rc.chunk
             lines.append(f"[{sid}] drug={c.drug_generic} | section={c.section} | source={c.source_type}:{c.source_file}\n"
                          f"{c.text}\n")
+        # Repeated last: small local models follow the instructions closest to where they start writing.
+        lines.append(ANSWER_INSTRUCTIONS[a.language])
         return ["\n".join(lines)]
 
     # ------------------------------------------------------------------ helpers

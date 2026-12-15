@@ -15,7 +15,7 @@ from src.config import BRAND_MAPPING_PATH, INDEX_DIR, LEAFLETS_DIR, get_settings
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    config.addinivalue_line("markers", "live: calls real network services (Gemini, edge-tts, gTTS); deselect with -m \"not live\"")
+    config.addinivalue_line("markers", "live: needs real services (the local model server, faster-whisper model files, edge-tts / gTTS network); deselect with -m \"not live\"")
 
 
 @pytest.fixture(scope="session")
@@ -51,9 +51,10 @@ def isolated_index(tmp_path_factory: pytest.TempPathFactory, index):
 
 
 class FakeLLM:
-    """Deterministic stand-in for Gemini: records every call and returns a canned or computed JSON object."""
+    """Deterministic stand-in for the LLM: records every call and returns a canned or computed JSON object."""
 
     model = "fake-llm"
+    accepts_images = True  # behaves like the cloud provider: reads leaflet images in one structured call
 
     def __init__(self, reply: dict[str, Any] | Callable[[str, list, dict], dict[str, Any]] | None = None) -> None:
         self.reply = reply or {"found": True, "answer": "Stub answer [S1].", "used_sources": ["S1"]}
@@ -75,8 +76,13 @@ def fake_llm() -> FakeLLM:
 
 @pytest.fixture(scope="session")
 def live_llm():
-    if not get_settings().gemini_api_key:
-        pytest.skip("GEMINI_API_KEY not set")
-    from src.rag.llm import GeminiClient
+    """The configured answer model (local llama-server by default); skipped when it is not available."""
+    from src.rag.llm import create_llm
 
-    return GeminiClient()
+    settings = get_settings()
+    llm = create_llm(settings)
+    if llm is None:
+        pytest.skip("no answer model configured")
+    if settings.is_local and not llm.is_running():  # type: ignore[attr-defined]
+        pytest.skip(f"local model server ({settings.llm_provider}) is not running - start it with run.bat")
+    return llm

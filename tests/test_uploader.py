@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 
 import pymupdf
 import pytest
-from google.genai import types
 from PIL import Image, ImageDraw, ImageFont
 
 from conftest import FakeLLM
@@ -15,6 +15,7 @@ from src.indexing.hybrid_index import HybridIndex
 from src.ingestion.uploader import LeafletUploader, UploadError, structure_text_heuristically
 from src.models import SECTION_NAMES
 from src.rag.engine import PharmaLensEngine
+from src.rag.llm import MediaPart
 from src.rag.memory import ConversationMemory
 from src.text_utils import contains_arabic
 
@@ -190,7 +191,7 @@ def test_duplicate_upload_is_not_reindexed(isolated_index, uploads_dir) -> None:
     assert _counts(isolated_index) == before
 
 
-# ----------------------------------------------------------------------------- Vision paths (mocked Gemini)
+# ----------------------------------------------------------------------------- Vision paths (mocked cloud LLM, single-call extraction)
 
 def test_scanned_pdf_is_routed_to_vision_ocr(isolated_index, uploads_dir) -> None:
     llm = FakeLLM(MEBEVERINE_EXTRACTION)
@@ -199,8 +200,8 @@ def test_scanned_pdf_is_routed_to_vision_ocr(isolated_index, uploads_dir) -> Non
     res = LeafletUploader(isolated_index, llm=llm, uploads_dir=uploads_dir).ingest(pdf, "duspatalin_scan.pdf")
 
     assert res.method == "vision_ocr" and res.pages_ocr == 1 and res.pages_total == 1
-    image_parts = [p for p in llm.calls[0]["parts"] if isinstance(p, types.Part)]
-    assert len(image_parts) == 1 and image_parts[0].inline_data.mime_type == "image/png"
+    image_parts = [p for p in llm.calls[0]["parts"] if isinstance(p, MediaPart)]
+    assert len(image_parts) == 1 and image_parts[0].mime_type == "image/png"
     assert llm.calls[0]["schema"]["required"][-1] == "sections"
     assert res.drug_generic == "mebeverine" and res.is_new_drug
     assert _counts(isolated_index) == tuple(b + res.chunks_added for b in before)
@@ -218,7 +219,7 @@ def test_image_upload_of_known_drug_maps_to_existing_generic(isolated_index, upl
     res = LeafletUploader(isolated_index, llm=llm, uploads_dir=uploads_dir).ingest(img, "panadol_box.jpg")
     assert res.method == "vision_ocr"
     assert res.drug_generic == "acetaminophen" and not res.is_new_drug
-    assert llm.calls[0]["parts"][-1].inline_data.mime_type == "image/jpeg"
+    assert llm.calls[0]["parts"][-1].mime_type == "image/jpeg"
 
     hits = isolated_index.search("ما هي الجرعة القصوى لبانادول إكسترا؟", top_k=8)
     assert {h.chunk.drug_generic for h in hits} == {"acetaminophen"}       # strict filter still holds
@@ -227,35 +228,131 @@ def test_image_upload_of_known_drug_maps_to_existing_generic(isolated_index, upl
 
 
 def test_vision_requires_llm(isolated_index, uploads_dir) -> None:
-    with pytest.raises(UploadError, match="GEMINI_API_KEY"):
+    with pytest.raises(UploadError, match="needs OCR"):
         LeafletUploader(isolated_index, llm=None, uploads_dir=uploads_dir).ingest(
             render_image(["some other leaflet"], size=(600, 200)), "x.png")
 
 
-# ----------------------------------------------------------------------------- live Gemini Vision smoke check
+# ----------------------------------------------------------------------------- local OCR (mocked Windows OCR)
 
-@pytest.mark.live
-def test_live_vision_ocr_image_upload(isolated_index, uploads_dir, live_llm) -> None:
+class FakeOcr:
+    name = "fake-ocr"
+
+    def __init__(self, text: str = "", error: Exception | None = None) -> None:
+        self.text, self.error = text, error
+        self.calls: list[list[bytes]] = []
+
+    def recognize(self, images: list[bytes]) -> str:
+        self.calls.append(images)
+        if self.error is not None:
+            raise self.error
+        return self.text
+
+
+class LocalTextLLM(FakeLLM):
+    """A local text-only model: it cannot read images."""
+
+    accepts_images = False
+
+
+MOTILIUM_OCR = """```
+**MOTILIUM (domperidone) 10 mg tablets**
+## Indications
+Relief of nausea and vomiting in adults.
+## Dosage
+One 10 mg tablet up to three times per day, maximum 30 mg per day.
+## Contraindications
+Do not take Motilium with moderate or severe liver disease.
+## Side effects
+Dry mouth, diarrhoea, anxiety.
+## Storage
+Store below 30 degrees C.
+```"""
+
+
+def test_local_image_upload_ocrs_then_structures_with_heuristics(isolated_index, uploads_dir) -> None:
+    llm, ocr = LocalTextLLM(), FakeOcr(MOTILIUM_OCR)
+    res = LeafletUploader(isolated_index, llm=llm, uploads_dir=uploads_dir, ocr=ocr).ingest(
+        render_image(["MOTILIUM leaflet photo"]), "motilium_local.png")
+
+    assert res.method == "vision_ocr" and res.pages_ocr == 1 and res.chunks_added > 0
+    assert len(ocr.calls) == 1 and len(ocr.calls[0]) == 1 and ocr.calls[0][0][:4] == b"\x89PNG"
+    assert llm.calls == []                                   # headings found: no LLM call at all
+    assert res.drug_generic == "domperidone" and res.display_name == "Motilium"
+    assert {"indications_and_usage", "dosage_and_administration", "contraindications", "adverse_reactions",
+            "storage_and_handling"} <= set(res.sections_found)
+    hits = isolated_index.search("What is the maximum daily dose of Motilium?", top_k=2)
+    assert hits[0].chunk.drug_generic == "domperidone" and "30 mg" in hits[0].chunk.text
+    assert "**" not in hits[0].chunk.text and "##" not in hits[0].chunk.text
+
+
+def test_arabic_ocr_headings_with_hamza_variants_are_recognised() -> None:
+    text = "دوسباتالين\nدواعى الاستعمال: القولون العصبي\nالجرعة: قرص ثلاث مرات يوميا\nالأثار الجانبية: دوخة"
+    ex = structure_text_heuristically(text)
+    assert ex.sections["indications_and_usage"] and ex.sections["dosage_and_administration"]
+    assert ex.sections["adverse_reactions"] == "دوخة"
+
+
+def test_local_scanned_pdf_falls_back_to_text_llm_structuring_without_headings(isolated_index, uploads_dir) -> None:
+    llm = LocalTextLLM(MEBEVERINE_EXTRACTION)
+    ocr = FakeOcr("دوسباتالين ١٣٥ مجم قرص ثلاث مرات يوميًا قبل الأكل بعشرين دقيقة")
+    pdf = scanned_pdf(render_image(["DUSPATALIN arabic scan"]))
+    res = LeafletUploader(isolated_index, llm=llm, uploads_dir=uploads_dir, ocr=ocr).ingest(pdf, "dus_local.pdf")
+    assert res.method == "vision_ocr" and res.pages_ocr == 1
+    assert len(ocr.calls) == 1 and len(llm.calls) == 1        # OCR, then one text-only structuring call
+    assert not any(isinstance(p, MediaPart) for p in llm.calls[0]["parts"])
+    assert "دوسباتالين" in llm.last_prompt and res.drug_generic == "mebeverine"
+
+
+def test_local_ocr_with_no_text_is_a_friendly_error(isolated_index, uploads_dir) -> None:
+    with pytest.raises(UploadError, match="no readable text") as exc:
+        LeafletUploader(isolated_index, llm=LocalTextLLM(), uploads_dir=uploads_dir, ocr=FakeOcr("   ")).ingest(
+            render_image(["blank photo"], size=(500, 300)), "blank.png")
+    assert "نص مقروء" in exc.value.message_ar
+
+
+def test_broken_local_ocr_is_a_friendly_error(isolated_index, uploads_dir) -> None:
+    from src.ingestion.windows_ocr import OcrUnavailableError
+
+    ocr = FakeOcr(error=OcrUnavailableError("Windows OCR failed: 0x80004005"))
+    with pytest.raises(UploadError, match="local OCR") as exc:
+        LeafletUploader(isolated_index, llm=LocalTextLLM(), uploads_dir=uploads_dir, ocr=ocr).ingest(
+            render_image(["photo"], size=(500, 300)), "photo2.png")
+    assert "0x8000" not in str(exc.value) and "التعرّف الضوئي" in exc.value.message_ar
+
+
+def test_cloud_vision_is_only_a_fallback_when_local_ocr_reads_nothing(isolated_index, uploads_dir) -> None:
+    cloud = FakeLLM(MEBEVERINE_EXTRACTION)  # accepts_images=True, like LLM_PROVIDER=gemini
+    ocr = FakeOcr("")
+    res = LeafletUploader(isolated_index, llm=cloud, uploads_dir=uploads_dir, ocr=ocr).ingest(
+        render_image(["faint scan"], size=(640, 400)), "faint.png")
+    assert len(ocr.calls) == 1 and any(isinstance(p, MediaPart) for p in cloud.calls[0]["parts"])
+    assert res.drug_generic == "mebeverine"
+
+
+# ----------------------------------------------------------------------------- live OCR smoke check (real Windows OCR)
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows built-in OCR")
+def test_real_windows_ocr_image_upload_is_indexed_and_searchable(isolated_index, uploads_dir) -> None:
+    from src.ingestion.windows_ocr import default_ocr
+
     lines = [
-        "MOTILIUM (domperidone) 10 mg film-coated tablets - Patient leaflet",
+        "MOTILIUM (domperidone) 10 mg film-coated tablets",
         "What Motilium is used for:",
         "Relief of nausea and vomiting in adults and adolescents 12 years and older.",
         "How to take Motilium:",
         "One 10 mg tablet up to three times per day, maximum 30 mg per day.",
-        "Do not take Motilium if you have moderate or severe liver disease.",
-        "Possible side effects: dry mouth, diarrhoea, anxiety.",
+        "Side effects: dry mouth, diarrhoea, anxiety.",
         "Storage: store below 30 degrees C in the original package.",
     ]
-    from src.rag.llm import LLMQuotaError
-
-    try:
-        res = LeafletUploader(isolated_index, llm=live_llm, uploads_dir=uploads_dir).ingest(
-            render_image(lines), "motilium_photo.png")
-    except LLMQuotaError:
-        pytest.skip("Gemini free-tier quota exhausted for all configured models")
-    assert res.method == "vision_ocr" and res.chunks_added > 0
-    assert "domperidone" in res.drug_generic
-    assert "dosage_and_administration" in res.sections_found and "storage_and_handling" in res.sections_found
+    ocr = default_ocr()
+    assert ocr is not None
+    res = LeafletUploader(isolated_index, llm=None, uploads_dir=uploads_dir, ocr=ocr).ingest(
+        render_image(lines), "motilium_photo.png")
+    assert res.method == "vision_ocr" and res.chunks_added > 0 and res.seconds < 30
+    assert res.drug_generic == "domperidone"
+    assert {"indications_and_usage", "dosage_and_administration", "adverse_reactions",
+            "storage_and_handling"} <= set(res.sections_found)
     hits = isolated_index.search("What is the maximum daily dose of Motilium?", top_k=2)
     assert hits[0].chunk.drug_generic == res.drug_generic and hits[0].chunk.source_type == "user_upload"
     assert "30 mg" in " ".join(h.chunk.text for h in hits)

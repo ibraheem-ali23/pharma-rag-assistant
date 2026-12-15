@@ -227,3 +227,18 @@ def test_user_upload_source_type(tmp_path, resolver: BrandResolver, index) -> No
     assert len(added) == 1 and added[0].source_type == "user_upload"
     hit = temp.search("جرعة بانادول اكسترا", top_k=1)[0].chunk
     assert hit.source_type == "user_upload" and hit.source_file == "panadol_extra.pdf"
+
+
+@pytest.mark.parametrize("transcript,generic", [
+    ("محيال أثار والجانبية للبان الدولة", "acetaminophen"),        # whisper tiny for "للبانادول"
+    ("مهيج راتل أو جمنا تيني للأطفالي", "amoxicillin_clavulanate"),  # "الأوجمنتين"
+    ("هل أقدروا أخذ أبروفين مع كون كور", "bisoprolol"),               # "كونكور"
+    ("إذا يخزن الجلوك فاجي", "metformin"),                             # "الجلوكوفاج"
+])
+def test_brand_split_by_speech_recognition_is_detected(resolver: BrandResolver, transcript: str, generic: str) -> None:
+    assert generic in [m.generic for m in resolver.detect(transcript)]
+
+
+@pytest.mark.parametrize("text", ["ما هي أفضل طريقة للنوم؟", "هل الكحول مع المضاد الحيوي خطر", "How do I sleep better at night?"])
+def test_split_matching_does_not_invent_drugs(resolver: BrandResolver, text: str) -> None:
+    assert resolver.detect(text) == []

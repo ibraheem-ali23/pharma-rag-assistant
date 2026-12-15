@@ -14,6 +14,8 @@ _AR_PREFIXES: tuple[str, ...] = ("وبال", "وال", "بال", "كال", "فا
 _AR_WEAK_LETTERS = set("اوي")
 _FUZZY_RATIO = 0.86
 _MIN_FUZZY_LEN = 5
+_MAX_SPLIT_TOKENS = 3   # speech-to-text often splits one brand into words: "كون كور", "الجلوك فاجي"
+_MIN_SPLIT_LEN = 6
 
 
 @dataclass(frozen=True)
@@ -141,6 +143,8 @@ class BrandResolver:
                     continue
                 span = " ".join(tokens[i:i + n])
                 mention = self._match_span(span, allow_fuzzy=(n == 1))
+                if mention is None and 1 < n <= _MAX_SPLIT_TOKENS:
+                    mention = self._match_split(tokens[i:i + n])
                 if mention:
                     found.append(mention)
                     for j in range(i, i + n):
@@ -153,6 +157,18 @@ class BrandResolver:
         return list(unique.values())
 
     # ------------------------------------------------------------------ matching
+    def _match_split(self, words: list[str]) -> DrugMention | None:
+        """A brand name broken into several words by speech recognition, matched with the spaces removed."""
+        if len({contains_arabic(w) for w in words}) > 1:
+            return None
+        joined = "".join(words)
+        if len(joined) < _MIN_SPLIT_LEN:
+            return None
+        mention = self._match_span(joined)
+        if mention is None:
+            return None
+        return DrugMention(mention.generic, " ".join(words), mention.alias, exact=False)
+
     def _match_span(self, span: str, allow_fuzzy: bool = True) -> DrugMention | None:
         candidates = _prefix_variants(span) if contains_arabic(span) else [span]
         for cand in candidates:

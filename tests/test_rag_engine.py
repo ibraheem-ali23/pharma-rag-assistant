@@ -6,7 +6,7 @@ import re
 import pytest
 
 from conftest import FakeLLM
-from src.rag.engine import PharmaLensEngine
+from src.rag.engine import PharmaLensEngine, normalize_citations, strip_foreign_script
 from src.rag.memory import ConversationMemory, Turn
 from src.rag.query_analyzer import Intent, QueryAnalyzer, detect_language
 from src.rag.retriever import INTERACTION_SECTIONS, Retriever
@@ -163,7 +163,8 @@ def test_grounded_answer_returns_structured_citations(index) -> None:
         assert c.section in ("dosage_and_administration", "warnings_and_precautions", "indications_and_usage")
         assert c.excerpt.rstrip(" …") in index.chunks[c.chunk_id].text
     assert {d for d, _ in prompt_sources(llm)} == {"diclofenac"}   # the LLM only ever sees diclofenac chunks
-    assert "Use only facts stated in the SOURCES" in llm.calls[0]["system"]
+    assert "Use only facts written in the SOURCES" in llm.calls[0]["system"]
+    assert llm.last_prompt.rstrip().endswith("If the sources do not answer it, set found=false.")
     assert "English" in llm.calls[0]["system"]
 
 
@@ -184,6 +185,58 @@ def test_invalid_source_ids_are_dropped(index) -> None:
     llm = FakeLLM({"found": True, "answer": "Fact [S1] and invented [S99].", "used_sources": ["S1", "S99"]})
     r = make_engine(index, llm).ask("What is the dose of Cataflam?")
     assert [c.source_id for c in r.citations] == ["S1"]
+
+
+@pytest.mark.parametrize("raw,clean", [
+    ("Dose is 500 mg [S1, S2].", "Dose is 500 mg [S1][S2]."),
+    ("Dose (S2) and [s 1] and 【S1】", "Dose [S2] and [S1] and [S1]"),
+    ("الجرعة 500 مجم [S١، S٢].", "الجرعة 500 مجم [S1][S2]."),
+    ("A [Source 2]; B [S1; S2]", "A [S2]; B [S1][S2]"),
+    ("Real [S1] and invented [S99] .", "Real [S1] and invented."),
+    ("Ages 2 [to] 12 and [1] footnote", "Ages 2 [to] 12 and [1] footnote"),     # not citations: untouched
+])
+def test_citation_spellings_from_small_models_are_normalised(raw: str, clean: str) -> None:
+    assert normalize_citations(raw, {"S1", "S2", "S3"}) == clean
+
+
+def test_cjk_leakage_is_removed() -> None:
+    assert strip_foreign_script("الجرعة 是 500 mg [S1]") == "الجرعة 500 mg [S1]"
+    assert strip_foreign_script("Dose 500 mg") == "Dose 500 mg"
+
+
+def test_messy_local_model_citations_become_verified_markers(index) -> None:
+    llm = FakeLLM({"found": True, "answer": "الجرعة المعتادة 50 مجم (S1)، ولا تتجاوز 150 مجم [S2, S7] 的.",
+                   "used_sources": ["S1", "[S2]", "S7"]})
+    r = make_engine(index, llm).ask("ما هي جرعة الكتافلام؟")
+    assert r.found and "[S1]" in r.answer and "[S2]" in r.answer and "S7" not in r.answer and "的" not in r.answer
+    assert [c.source_id for c in r.citations] == ["S1", "S2"]
+
+
+def test_answer_without_inline_markers_gets_them_from_used_sources(index) -> None:
+    llm = FakeLLM({"found": True, "answer": "The usual adult dose is 50 mg.", "used_sources": ["S2"]})
+    r = make_engine(index, llm).ask("What is the dose of Cataflam?")
+    assert r.found and r.answer.endswith("[S2]") and [c.source_id for c in r.citations] == ["S2"]
+
+
+def test_arabic_question_ends_with_arabic_instructions(index) -> None:
+    llm = FakeLLM({"found": True, "answer": "الجرعة [S1].", "used_sources": ["S1"]})
+    make_engine(index, llm).ask("ما هي جرعة الكتافلام؟")
+    assert llm.last_prompt.rstrip().endswith("فاجعل found=false.") and "[S1]" in llm.last_prompt
+
+
+def test_english_answer_to_arabic_question_is_regenerated_in_arabic(index) -> None:
+    replies = iter([{"found": True, "answer": "The usual adult dose is 50 mg [S1].", "used_sources": ["S1"]},
+                    {"found": True, "answer": "الجرعة المعتادة للبالغين 50 مجم [S1].", "used_sources": ["S1"]}])
+    llm = FakeLLM(lambda system, parts, schema: next(replies))
+    r = make_engine(index, llm).ask("ما هي جرعة الكتافلام؟")
+    assert len(llm.calls) == 2 and "باللغة العربية فقط" in llm.last_prompt
+    assert r.found and r.answer.startswith("الجرعة المعتادة") and r.language == "ar"
+
+
+def test_arabic_answer_is_not_regenerated(index) -> None:
+    llm = FakeLLM({"found": True, "answer": "الجرعة 50 mg [S1].", "used_sources": ["S1"]})
+    make_engine(index, llm).ask("ما هي جرعة الكتافلام؟")
+    assert len(llm.calls) == 1
 
 
 def test_model_not_found_answer_is_passed_through(index) -> None:
@@ -286,10 +339,10 @@ def test_memory_keeps_last_five_turns() -> None:
     assert mem.last_drugs("s") == ["ibuprofen"]
 
 
-# ----------------------------------------------------------------------------- live Gemini smoke checks
+# ----------------------------------------------------------------------------- live LLM smoke checks (local Ollama)
 
 @pytest.mark.live
-def test_live_gemini_grounded_answer_english(index, live_llm) -> None:
+def test_live_llm_grounded_answer_english(index, live_llm) -> None:
     r = PharmaLensEngine(index=index, llm=live_llm).ask("What is the maximum daily dose of Panadol for adults?")
     if r.error == "quota_exhausted":
         pytest.skip("Gemini free-tier quota exhausted for all configured models")
@@ -299,7 +352,7 @@ def test_live_gemini_grounded_answer_english(index, live_llm) -> None:
 
 
 @pytest.mark.live
-def test_live_gemini_interaction_answer_arabic(index, live_llm) -> None:
+def test_live_llm_interaction_answer_arabic(index, live_llm) -> None:
     r = PharmaLensEngine(index=index, llm=live_llm).ask("هل يمكن أخذ البروفين مع الكونكور؟")
     if r.error == "quota_exhausted":
         pytest.skip("Gemini free-tier quota exhausted for all configured models")
@@ -332,7 +385,7 @@ def _quota_429(delay: str, per_day: bool = True) -> Exception:
 
 
 def _client(monkeypatch, script: dict[str, list], models: list[str]):
-    from src.rag import llm as llm_mod
+    from src.rag import gemini_client as llm_mod
 
     monkeypatch.setattr(llm_mod.time, "sleep", lambda s: None)
     monkeypatch.setattr(llm_mod.GeminiClient, "_exhausted_until", {})
@@ -383,7 +436,7 @@ def test_gemini_overloaded_model_hands_over_to_the_fallback(monkeypatch) -> None
 
 
 def test_gemini_overload_raises_unavailable_without_a_final_wasted_sleep(monkeypatch) -> None:
-    from src.rag import llm as llm_mod
+    from src.rag import gemini_client as llm_mod
     from src.rag.llm import LLMQuotaError, LLMUnavailableError
 
     c, fake = _client(monkeypatch, {"m": [_overloaded_503()] * 4}, ["m"])

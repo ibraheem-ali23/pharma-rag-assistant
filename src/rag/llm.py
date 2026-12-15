@@ -1,25 +1,55 @@
-"""Gemini client wrapper (google-genai) returning schema-validated JSON, with retries.
+"""Provider-neutral LLM interface: content parts, errors, client protocols and the provider factory.
 
-Verified against google-genai 3.9.0: `GenerateContentConfig(response_json_schema=..., thinking_config=...)`,
-`types.Part.from_bytes(data=..., mime_type=...)`, `HttpOptions(timeout=<ms>)`.
+Three providers implement `LLMClient`:
+* `LlamaCppClient` (src/rag/llamacpp_client.py) - the default: llama.cpp's `llama-server` running a small GGUF
+  model on this machine (OpenAI-compatible API); no data leaves the computer.
+* `OllamaClient` (src/rag/ollama_client.py) - local alternative when Ollama is installed (LLM_PROVIDER=ollama).
+* `GeminiClient` (src/rag/gemini_client.py) - optional cloud provider, used only when LLM_PROVIDER=gemini.
+
+Media (images, audio) travels as `MediaPart`, so callers never depend on a provider SDK.
 """
 from __future__ import annotations
 
-import json
 import logging
-import random
-import re
-import time
-from typing import Any, Protocol
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Protocol
 
-from google import genai
-from google.genai import errors, types
-
-from src.config import get_settings
+if TYPE_CHECKING:
+    from src.config import Settings
 
 log = logging.getLogger(__name__)
 
-ContentPart = str | types.Part
+
+@dataclass(frozen=True)
+class MediaPart:
+    """Inline binary content (an image page or an audio clip) for a multimodal request."""
+
+    data: bytes
+    mime_type: str
+
+    @property
+    def is_image(self) -> bool:
+        return self.mime_type.startswith("image/")
+
+
+ContentPart = str | MediaPart
+
+
+@dataclass(frozen=True)
+class GenerationStats:
+    """Timings a local model server reports for one call (durations in seconds)."""
+
+    model: str
+    prompt_tokens: int
+    output_tokens: int
+    prompt_s: float
+    generate_s: float
+    total_s: float
+    done_reason: str
+
+    @property
+    def tokens_per_s(self) -> float:
+        return round(self.output_tokens / self.generate_s, 1) if self.generate_s else 0.0
 
 
 class LLMError(RuntimeError):
@@ -27,11 +57,11 @@ class LLMError(RuntimeError):
 
 
 class LLMQuotaError(LLMError):
-    """Every configured model has exhausted its (daily) quota."""
+    """Every configured model has exhausted its (daily) quota (cloud providers only)."""
 
 
 class LLMUnavailableError(LLMError):
-    """Transient failure that outlasted the retries (model overloaded / 5xx / network): worth retrying later."""
+    """Transient failure that outlasted the retries (server down / overloaded / network): worth retrying later."""
 
 
 class LLMClient(Protocol):
@@ -42,130 +72,47 @@ class LLMClient(Protocol):
     def generate_json(self, system: str, parts: list[ContentPart], schema: dict[str, Any]) -> dict[str, Any]: ...
 
 
-def image_part(data: bytes, mime_type: str) -> types.Part:
-    return types.Part.from_bytes(data=data, mime_type=mime_type)
+def accepts_images(llm: object) -> bool:
+    """Whether the client can read images itself (only the cloud provider; local OCR handles them otherwise)."""
+    return bool(getattr(llm, "accepts_images", False))
 
 
-_RETRY_DELAY_RE = re.compile(r"retryDelay'?\"?:\s*'?\"?(\d+)s")
-MAX_INLINE_WAIT_S = 30  # longer quota waits (e.g. daily limits) switch model instead of sleeping
+def image_part(data: bytes, mime_type: str) -> MediaPart:
+    return MediaPart(data=data, mime_type=mime_type)
 
 
-def _retry_delay_s(exc: Exception) -> int | None:
-    m = _RETRY_DELAY_RE.search(str(exc))
-    return int(m.group(1)) if m else None
+def media_part(data: bytes, mime_type: str) -> MediaPart:
+    return MediaPart(data=data, mime_type=mime_type)
 
 
-class GeminiClient:
-    """JSON-mode Gemini client.
+def create_llm(settings: Settings) -> LLMClient | None:
+    """The configured answer model, or None when the cloud provider was chosen without an API key."""
+    if settings.llm_provider == "gemini":
+        if not settings.gemini_api_key:
+            log.warning("LLM_PROVIDER=gemini but GEMINI_API_KEY is not set: answers will be unavailable")
+            return None
+        from src.rag.gemini_client import GeminiClient  # cloud SDK imported only when actually used
 
-    * Tries the lowest-latency thinking setting each model accepts (remembered per model).
-    * Retries transient failures (5xx "high demand", short 429s, disconnects) with jittered backoff.
-    * On a long quota block (free tier: requests/day per model) switches to GEMINI_FALLBACK_MODEL.
-    * A model still overloaded after its retries also hands over to the next available model.
-    """
+        return GeminiClient()
+    if settings.llm_provider == "ollama":
+        from src.rag.ollama_client import OllamaClient
 
-    _THINKING_OPTIONS: tuple[types.ThinkingConfig | None, ...] = (
-        types.ThinkingConfig(thinking_budget=0),
-        types.ThinkingConfig(thinking_level="low"),
-        None,
-    )
-    _exhausted_until: dict[str, float] = {}  # model -> unix time its quota block ends (shared per process)
+        return OllamaClient(base_url=settings.ollama_base_url, model=settings.ollama_model,
+                            timeout_s=settings.llm_timeout_s, num_ctx=settings.ollama_num_ctx,
+                            keep_alive=settings.ollama_keep_alive)
+    from src.rag.llamacpp_client import LlamaCppClient
 
-    def __init__(
-        self,
-        api_key: str | None = None,
-        model: str | None = None,
-        fallback_models: list[str] | None = None,
-        timeout_s: float = 90.0,
-        max_retries: int = 4,
-        temperature: float = 0.1,
-    ) -> None:
-        settings = get_settings()
-        key = api_key or settings.gemini_api_key
-        if not key:
-            raise LLMError("GEMINI_API_KEY is not set (see .env.example)")
-        self.models = [model or settings.gemini_model]
-        fallbacks = fallback_models if fallback_models is not None else (
-            [settings.gemini_fallback_model] if settings.gemini_fallback_model else [])
-        self.models += [m for m in fallbacks if m not in self.models]
-        self.max_retries = max_retries
-        self.temperature = temperature
-        self._thinking_idx: dict[str, int] = {}
-        self._client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=int(timeout_s * 1000)))
+    return LlamaCppClient(base_url=settings.llama_server_url, model=settings.llama_model_name,
+                          timeout_s=settings.llm_timeout_s)
 
-    @property
-    def model(self) -> str:
-        """The model currently used (first one not quota-blocked)."""
-        return next((m for m in self.models if self._exhausted_until.get(m, 0) <= time.time()), self.models[0])
 
-    def _config(self, system: str, schema: dict[str, Any], thinking: types.ThinkingConfig | None) -> types.GenerateContentConfig:
-        return types.GenerateContentConfig(
-            system_instruction=system,
-            temperature=self.temperature,
-            response_mime_type="application/json",
-            response_json_schema=schema,
-            thinking_config=thinking,
-        )
+PROVIDER_NAMES: dict[str, str] = {"llamacpp": "llama.cpp", "ollama": "Ollama", "gemini": "Gemini"}
 
-    def generate_json(self, system: str, parts: list[ContentPart], schema: dict[str, Any]) -> dict[str, Any]:
-        last_exc: Exception | None = None
-        overloaded: LLMUnavailableError | None = None
-        for model in self.models:
-            if self._exhausted_until.get(model, 0) > time.time():
-                continue
-            try:
-                return self._generate_with(model, system, parts, schema)
-            except LLMQuotaError as exc:
-                last_exc = exc
-                log.warning("Gemini model %s quota exhausted; trying fallback", model)
-            except LLMUnavailableError as exc:
-                overloaded = exc
-                log.warning("Gemini model %s unavailable after retries; trying fallback", model)
-        if overloaded is not None:  # at least one model exists with quota left: the failure is temporary
-            raise overloaded
-        raise LLMQuotaError(f"all Gemini models are quota-limited ({', '.join(self.models)}): {last_exc}")
 
-    def _generate_with(self, model: str, system: str, parts: list[ContentPart], schema: dict[str, Any]) -> dict[str, Any]:
-        last_exc: Exception | None = None
-        transient = False
-        options = list(self._THINKING_OPTIONS[self._thinking_idx.get(model, 0):])
-        attempt = 0
-        while attempt < self.max_retries and options:
-            attempt += 1
-            thinking = options[0]
-            wait = min(2.0**attempt, 10.0) + random.uniform(0.0, 0.5)
-            try:
-                resp = self._client.models.generate_content(
-                    model=model, contents=parts, config=self._config(system, schema, thinking)
-                )
-                self._thinking_idx[model] = self._THINKING_OPTIONS.index(thinking)
-                return json.loads(resp.text or "")
-            except errors.APIError as exc:
-                last_exc = exc
-                code = getattr(exc, "code", None)
-                log.warning("Gemini %s API error %s (attempt %d)", model, code, attempt)
-                if code == 400 and len(options) > 1:  # unsupported thinking option -> try the next one
-                    options.pop(0)
-                    attempt -= 1
-                    continue
-                if code == 429:
-                    delay = _retry_delay_s(exc)
-                    if delay is None or delay > MAX_INLINE_WAIT_S or "per day" in str(exc).lower():
-                        self._exhausted_until[model] = time.time() + (delay or 3600)
-                        raise LLMQuotaError(str(exc)) from exc
-                    wait, transient = float(delay), True
-                elif code in (500, 502, 503, 504):
-                    transient = True
-                else:
-                    transient = False
-                    break
-            except (json.JSONDecodeError, ValueError) as exc:
-                last_exc, transient = exc, False
-                log.warning("Gemini returned invalid JSON (attempt %d)", attempt)
-            except Exception as exc:  # transport errors (disconnects, timeouts) from the HTTP layer
-                last_exc, transient = exc, True
-                log.warning("Gemini transport error %s (attempt %d)", type(exc).__name__, attempt)
-            if attempt < self.max_retries:  # never sleep after the final attempt
-                time.sleep(wait)
-        error = LLMUnavailableError if transient else LLMError
-        raise error(f"Gemini request failed: {last_exc}") from last_exc
+def describe_llm(llm: LLMClient | None, settings: Settings) -> str:
+    """Human label for the status badge, e.g. 'Local: Qwen2.5-1.5B-Instruct-Q4_K_M (llama.cpp)'."""
+    defaults = {"llamacpp": settings.llama_model_name, "ollama": settings.ollama_model,
+                "gemini": settings.gemini_model}
+    model = llm.model if llm is not None else defaults[settings.llm_provider]
+    where = "Local" if settings.is_local else "Cloud"
+    return f"{where}: {model} ({PROVIDER_NAMES[settings.llm_provider]})"

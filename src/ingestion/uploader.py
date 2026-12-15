@@ -1,9 +1,13 @@
 """Live, incremental ingestion of user-uploaded drug leaflets (PDF or image, Arabic or English).
 
-PDF   -> PyMuPDF text per page; pages with too little selectable text (scans) are rendered to PNG
-         and routed to Gemini Vision OCR automatically.
-Image -> Gemini Vision OCR (JPG / PNG / WEBP).
-Text is organised into the 8 standard leaflet sections (bilingual header heuristics first, Gemini when the
+PDF   -> PyMuPDF text per page (fully local); pages with too little selectable text (scans) are rendered to PNG
+         and routed to OCR automatically.
+Image -> OCR (JPG / PNG / WEBP).
+OCR is local: the OCR engine built into Windows (src/ingestion/windows_ocr.py, Arabic + English, nothing to
+download) turns each page into plain text, which then goes through the same structuring as a digital PDF.
+Only with LLM_PROVIDER=gemini, and only when local OCR is unavailable or reads nothing, are the page images sent
+to Gemini Vision, which returns the structured sections in one call.
+Text is organised into the 8 standard leaflet sections (bilingual header heuristics first, the LLM when the
 heuristics can't find the structure), chunked with the section-aware chunker (source_type="user_upload")
 and APPENDED to the existing vector store + BM25 index. The new drug is registered in the resolver, so it
 is queryable immediately; the existing index is never rebuilt.
@@ -18,15 +22,16 @@ import re
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import pymupdf
 from PIL import Image, UnidentifiedImageError
 
 from src.config import UPLOADS_DIR
 from src.indexing.hybrid_index import HybridIndex
+from src.ingestion.windows_ocr import OcrUnavailableError
 from src.models import SECTION_NAMES, Leaflet
-from src.rag.llm import ContentPart, LLMClient, image_part
+from src.rag.llm import ContentPart, LLMClient, accepts_images, image_part
 from src.text_utils import clean_leaflet_text, contains_arabic, normalize_for_match
 
 log = logging.getLogger(__name__)
@@ -67,11 +72,19 @@ Rules: copy the text FAITHFULLY in its original language (Arabic stays Arabic, E
 leaflet is bilingual keep both). Fix OCR line breaks/hyphenation only. Never translate, summarise, or add
 information that is not printed. Ignore marketing text, addresses and barcodes."""
 
+
+class OcrEngine(Protocol):
+    """Local OCR: page images -> plain text in reading order."""
+
+    name: str
+
+    def recognize(self, images: list[bytes]) -> str: ...
+
 # Bilingual section header patterns for text PDFs (matched at the start of a line).
 _HEADER_PATTERNS: dict[str, str] = {
     "indications_and_usage": r"indications?(?:\s+(?:and|&)\s+usage)?|uses?|what\s+.{0,40}\s+is\s+used\s+for|therapeutic indications"
                              r"|دواعي\s+(?:الاستعمال|الاستخدام)|الاستعمالات|الاستخدامات|دواعى\s+الاستعمال",
-    "dosage_and_administration": r"dosage(?:\s+(?:and|&)\s+administration)?|posology|directions|how\s+to\s+(?:take|use)"
+    "dosage_and_administration": r"dosage(?:\s+(?:and|&)\s+administration)?|posology|directions|how\s+to\s+(?:take|use)(?:\s+[^:：]{1,40})?"
                                  r"|الجرع(?:ة|ه|ات)(?:\s+وطريقة\s+الاستعمال)?|طريقة\s+(?:الاستعمال|الاستخدام)",
     "contraindications": r"contra-?indications?|do\s+not\s+(?:take|use)|موانع\s+(?:الاستعمال|الاستخدام)",
     "warnings_and_precautions": r"(?:special\s+)?warnings?(?:\s+(?:and|&)\s+precautions?)?|precautions?"
@@ -79,7 +92,7 @@ _HEADER_PATTERNS: dict[str, str] = {
     "drug_interactions": r"(?:drug\s+)?interactions?(?:\s+with\s+other\s+medicines)?|التداخلات(?:\s+الدوائية)?"
                          r"|التفاعلات(?:\s+الدوائية)?",
     "adverse_reactions": r"adverse\s+(?:reactions?|effects?)|side[\s-]+effects?|undesirable\s+effects"
-                         r"|الآثار\s+الجانبية|الاثار\s+الجانبية|الأعراض\s+الجانبية|الاعراض\s+الجانبية",
+                         r"|ال[آأا]ثار\s+الجانبية|ال[أا]عراض\s+الجانبية",
     "pregnancy_and_lactation": r"pregnancy(?:\s+(?:and|&)\s+(?:lactation|breast-?feeding))?|lactation|breast-?feeding"
                                r"|الحمل(?:\s+والرضاعة)?|الرضاعة",
     "storage_and_handling": r"storage(?:\s+(?:and|&)\s+handling)?|how\s+to\s+store|التخزين|الحفظ|طريقة\s+الحفظ|ظروف\s+التخزين",
@@ -128,9 +141,11 @@ class UploadResult:
 
 
 class LeafletUploader:
-    def __init__(self, index: HybridIndex, llm: LLMClient | None = None, uploads_dir: Path = UPLOADS_DIR) -> None:
+    def __init__(self, index: HybridIndex, llm: LLMClient | None = None, uploads_dir: Path = UPLOADS_DIR,
+                 ocr: OcrEngine | None = None) -> None:
         self.index = index
         self.llm = llm
+        self.ocr = ocr
         self.uploads_dir = uploads_dir
         self.registry_path = uploads_dir / "registry.json"
         (uploads_dir / "leaflets").mkdir(parents=True, exist_ok=True)
@@ -156,7 +171,7 @@ class LeafletUploader:
         if ext == ".pdf" or data[:5] == b"%PDF-":
             extracted, method, pages_total, pages_ocr = self._from_pdf(data, filename)
         elif ext in IMAGE_MIME:
-            extracted, method, pages_total, pages_ocr = self._from_image(data, ext), "vision_ocr", 1, 1
+            extracted, method, pages_total, pages_ocr = self._from_image(data, ext, filename), "vision_ocr", 1, 1
         else:
             raise UploadError(f"unsupported file type '{ext}' (use PDF, JPG, PNG or WEBP)",
                               "نوع الملف غير مدعوم (استخدم PDF أو JPG أو PNG أو WEBP)")
@@ -207,23 +222,59 @@ class LeafletUploader:
         full_text = "\n".join(texts)
 
         if not scans:
-            heuristic = structure_text_heuristically(full_text, filename)
-            if len([s for s in heuristic.sections.values() if s]) >= MIN_HEURISTIC_SECTIONS or self.llm is None:
-                return heuristic, "pdf_text", pages_total, 0
-            return self._llm_extract([full_text], []), "pdf_text+llm_structuring", pages_total, 0
+            extracted, structured_by_llm = self._structure_text(full_text, filename)
+            return extracted, "pdf_text+llm_structuring" if structured_by_llm else "pdf_text", pages_total, 0
 
-        images = [image_part(png, "image/png") for png in scans]
         method = "pdf_text+vision_ocr" if texts else "vision_ocr"
+        ocr_text = self._local_ocr(scans)
+        if ocr_text or not accepts_images(self.llm):  # local OCR -> text, then the digital-PDF structuring
+            if not ocr_text and not full_text:
+                raise self._unreadable()
+            extracted, _ = self._structure_text("\n".join(t for t in (full_text, ocr_text) if t), filename)
+            return extracted, method, pages_total, len(scans)
+        images = [image_part(png, "image/png") for png in scans]  # optional cloud fallback (LLM_PROVIDER=gemini)
         return self._llm_extract([full_text] if full_text else [], images), method, pages_total, len(scans)
 
-    def _from_image(self, data: bytes, ext: str) -> ExtractedLeaflet:
+    def _from_image(self, data: bytes, ext: str, filename: str = "") -> ExtractedLeaflet:
         payload, mime = prepare_image(data, IMAGE_MIME[ext])
-        return self._llm_extract([], [image_part(payload, mime)])
+        ocr_text = self._local_ocr([payload])
+        if ocr_text:
+            return self._structure_text(ocr_text, filename)[0]
+        if accepts_images(self.llm):  # optional cloud fallback (LLM_PROVIDER=gemini)
+            return self._llm_extract([], [image_part(payload, mime)])
+        raise self._unreadable()
+
+    def _structure_text(self, text: str, filename: str) -> tuple[ExtractedLeaflet, bool]:
+        """(sections, structured_by_llm): bilingual header heuristics first, the LLM only when they find too
+        little structure."""
+        heuristic = structure_text_heuristically(text, filename)
+        if len([s for s in heuristic.sections.values() if s]) >= MIN_HEURISTIC_SECTIONS or self.llm is None:
+            return heuristic, False
+        return self._llm_extract([text], []), True
+
+    def _local_ocr(self, images: list[bytes]) -> str:
+        """Plain text of the page images ('' when there is no local OCR or it read nothing)."""
+        if self.ocr is None or not images:
+            return ""
+        try:
+            return clean_leaflet_text(strip_ocr_markup(self.ocr.recognize(images)))
+        except OcrUnavailableError as exc:
+            log.warning("local OCR failed: %s", exc)
+            if accepts_images(self.llm):
+                return ""  # the cloud fallback will read the images
+            raise UploadError("the image could not be read by the local OCR",
+                              "تعذّرت قراءة الصورة بأداة التعرّف الضوئي المحلية") from exc
+
+    def _unreadable(self) -> UploadError:
+        if self.ocr is None and not accepts_images(self.llm):
+            return UploadError("reading images needs OCR: use Windows (built-in OCR) or set LLM_PROVIDER=gemini",
+                               "قراءة الصور تتطلب أداة التعرّف الضوئي المضمّنة في Windows أو مزوّد Gemini")
+        return UploadError("no readable text was found in the image", "لم يُعثر على نص مقروء في الصورة")
 
     def _llm_extract(self, texts: list[str], images: list[ContentPart]) -> ExtractedLeaflet:
         if self.llm is None:
-            raise UploadError("Vision OCR / structuring needs Gemini: set GEMINI_API_KEY",
-                              "قراءة الصور وتنظيم النص يتطلبان مفتاح Gemini (GEMINI_API_KEY)")
+            raise UploadError("structuring this leaflet needs the local model: start PharmaLens with run.bat",
+                              "تنظيم هذه النشرة يتطلب النموذج المحلي: شغّل PharmaLens باستخدام run.bat")
         parts: list[ContentPart] = ["Leaflet content follows."]
         parts += [f"EXTRACTED PDF TEXT:\n{t}" for t in texts if t.strip()]
         parts += images
@@ -287,6 +338,18 @@ def apply_name_hint(extracted: ExtractedLeaflet, drug_name: str) -> ExtractedLea
     hint = drug_name.strip()
     aliases = [n for n in (extracted.drug_name, *extracted.brand_names) if n and n.strip() and n.strip() != hint]
     return replace(extracted, drug_name=hint, brand_names=list(dict.fromkeys([hint, *aliases])))
+
+
+_OCR_FENCE_RE = re.compile(r"^\s*```[a-zA-Z]*\s*$", re.M)
+_OCR_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s*", re.M)
+_OCR_BOLD_RE = re.compile(r"(\*\*|__)(.+?)\1")
+
+
+def strip_ocr_markup(text: str) -> str:
+    """Vision models like to answer in markdown; headings must be plain lines for the section heuristics."""
+    text = _OCR_FENCE_RE.sub("", text)
+    text = _OCR_HEADING_RE.sub("", text)
+    return _OCR_BOLD_RE.sub(r"\2", text)
 
 
 def prepare_image(data: bytes, mime: str) -> tuple[bytes, str]:
