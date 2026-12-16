@@ -519,3 +519,9 @@ def test_engine_strips_an_echoed_safety_claim(index) -> None:
                    "used_sources": ["S1"]})
     r = make_engine(index, llm).ask("هل كتافلام آمن أثناء الحمل؟")
     assert r.found and "آمن" not in r.answer and r.answer.startswith("يجب تجنب")
+
+
+def test_empty_brackets_written_by_the_model_are_removed(index) -> None:
+    llm = FakeLLM({"found": True, "answer": "قد يسبب انغلاق القناة الشريانية () عند الجنين [S1].", "used_sources": ["S1"]})
+    r = make_engine(index, llm).ask("هل كتافلام آمن أثناء الحمل؟")
+    assert "()" not in r.answer and r.answer.startswith("قد يسبب انغلاق القناة الشريانية عند الجنين")

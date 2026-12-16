@@ -187,7 +187,7 @@ class PharmaLensEngine:
             return RAGResponse(answer=msg, found=False, notes=notes, retrieved=chunks,
                                error="quota_exhausted" if quota else "llm_unavailable", **base)
 
-        answer = normalize_citations(strip_foreign_script(str(result.get("answer", ""))), sources)
+        answer = normalize_citations(strip_empty_refs(strip_foreign_script(str(result.get("answer", "")))), sources)
         answer = remove_unsupported_safety_claims(answer, [rc.chunk.text for rc in sources.values()])
         inline = _CITE_RE.findall(answer)
         listed = [f"S{n}" for s in result.get("used_sources", []) or [] for n in _CITE_NUM_RE.findall(str(s))]
