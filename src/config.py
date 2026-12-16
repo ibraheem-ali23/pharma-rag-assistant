@@ -25,6 +25,7 @@ DEFAULT_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-
 
 LLMProvider = Literal["llamacpp", "ollama", "gemini"]
 STTProvider = Literal["local", "gemini"]
+AnswerTranslatorMode = Literal["online", "local", "off"]
 LOCAL_PROVIDERS: frozenset[str] = frozenset({"llamacpp", "ollama"})
 
 
@@ -76,6 +77,12 @@ class Settings:
     gemini_api_key: str | None = field(default_factory=lambda: os.getenv("GEMINI_API_KEY") or None)
     gemini_model: str = field(default_factory=lambda: os.getenv("GEMINI_MODEL", "gemini-3.5-flash"))
     gemini_fallback_model: str | None = field(default_factory=lambda: os.getenv("GEMINI_FALLBACK_MODEL") or None)
+
+    # --- Arabic answers from a local model: answered in English, then only the short answer is translated.
+    # online = Google Translate, then MyMemory (deep-translator), with the local model as offline fallback;
+    # local = local model only (fully offline); off = the local model writes Arabic itself.
+    answer_translator: AnswerTranslatorMode = field(
+        default_factory=lambda: _provider("ANSWER_TRANSLATOR", "online", ("online", "local", "off")))  # type: ignore[arg-type]
 
     # --- speech-to-text: local faster-whisper by default
     stt_provider: STTProvider = field(

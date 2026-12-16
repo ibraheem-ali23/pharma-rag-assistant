@@ -135,6 +135,7 @@ class RAGQueryAnalysis:
     sections: list[str] = field(default_factory=list)
     carried_over: bool = False
     overview: bool = False  # only a drug name was sent: answer what it is used for, its dose and key warnings
+    upload_ids: list[str] = field(default_factory=list)  # the user named an uploaded leaflet: answer from it first
     red_flag: bool = False
     brand_notes: list[BrandNote] = field(default_factory=list)
     dense_query: str = ""
@@ -191,6 +192,7 @@ class QueryAnalyzer:
         return RAGQueryAnalysis(
             query=query, language=language, intent=intent, mentions=mentions, drugs=drugs, sections=sections,
             carried_over=carried, overview=overview, red_flag=red_flag, brand_notes=notes,
+            upload_ids=sorted({u for m in mentions if m.generic in drugs for u in m.upload_ids}),
             dense_query=dense, sparse_query=f"{query} {drug_terms} {section_terms}".strip(),
         )
 

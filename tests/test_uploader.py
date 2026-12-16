@@ -356,3 +356,54 @@ def test_real_windows_ocr_image_upload_is_indexed_and_searchable(isolated_index,
     hits = isolated_index.search("What is the maximum daily dose of Motilium?", top_k=2)
     assert hits[0].chunk.drug_generic == res.drug_generic and hits[0].chunk.source_type == "user_upload"
     assert "30 mg" in " ".join(h.chunk.text for h in hits)
+
+
+# ----------------------------------------------------------------------------- uploaded leaflet priority
+
+TARCAVIX_EXTRACTION = {
+    "drug_name": "نر كافيكس",                     # OCR read "تركافيكس" with one dot wrong (ت -> ن)
+    "generic_name_en": "paracetamol",
+    "brand_names": [],
+    "language": "ar",
+    "sections": {s: "" for s in SECTION_NAMES} | {
+        "indications_and_usage": "يستخدم تركافيكس لخفض الحرارة وتسكين آلام البرد والإنفلونزا.",
+        "dosage_and_administration": "البالغون: كيس واحد كل ٦ ساعات، بحد أقصى ٤ أكياس في اليوم.",
+        "warnings_and_precautions": "لا يستخدم مع أدوية أخرى تحتوي على الباراسيتامول.",
+    },
+}
+
+
+def test_query_for_an_uploaded_brand_is_answered_from_the_upload_first(isolated_index, uploads_dir) -> None:
+    from src.rag.query_analyzer import QueryAnalyzer
+    from src.rag.retriever import Retriever
+
+    res = LeafletUploader(isolated_index, llm=FakeLLM(TARCAVIX_EXTRACTION), uploads_dir=uploads_dir).ingest(
+        render_image(["TARCAVIX leaflet"], size=(700, 300)), "tarcavix.png")
+    assert res.drug_generic == "acetaminophen" and res.chunks_added > 0   # same active ingredient as openFDA
+
+    analyzer, retriever = QueryAnalyzer(isolated_index.resolver), Retriever(isolated_index, top_k=3)
+    prefix = f"upload:{res.upload_id}::"
+    for query in ("تركافيكس", "ما هي جرعة تركافيكس؟"):          # typed correctly, matched despite the OCR dot error
+        a = analyzer.analyze(query)
+        assert a.drugs == ["acetaminophen"] and a.upload_ids == [res.upload_id], query
+        top = retriever.retrieve(a)
+        assert top and all(r.chunk.chunk_id.startswith(prefix) for r in top), query
+    assert retriever.retrieve(analyzer.analyze("ما هي جرعة تركافيكس؟"))[0].chunk.section == "dosage_and_administration"
+
+    # The named upload's 3 chunks come first; further places are filled from the other sources of the drug.
+    wide = Retriever(isolated_index, top_k=5).retrieve(analyzer.analyze("ما هي جرعة تركافيكس؟"))
+    named = [r.chunk.chunk_id.startswith(prefix) for r in wide]
+    assert named == [True, True, True, False, False]
+
+    # Shared names (generic, openFDA brands) are not "the uploaded leaflet": normal ranking applies.
+    for query in ("paracetamol", "Panadol", "باراسيتامول"):
+        assert analyzer.analyze(query).upload_ids == [], query
+
+
+def test_upload_names_survive_a_restart(isolated_index, uploads_dir) -> None:
+    from src.brands import BrandResolver
+
+    fresh = BrandResolver(registry_path=uploads_dir / "registry.json")
+    mention = fresh.detect("تركافيكس")[0]
+    assert mention.generic == "acetaminophen" and len(mention.upload_ids) == 1
+

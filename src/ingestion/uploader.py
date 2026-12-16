@@ -194,7 +194,7 @@ class LeafletUploader:
                           us_brand_names=[], sections=sections)
 
         names = [n for n in (extracted.drug_name, extracted.generic_name_en, *extracted.brand_names) if n and n.strip()]
-        self.index.resolver.register(key, names)  # resolvable before indexing so chunks carry brand names
+        self.index.resolver.register(key, names, upload_id=upload_id)  # resolvable before indexing
         new_chunks = self.index.add_leaflet(leaflet, source_file=filename, source_type="user_upload",
                                             id_prefix=f"upload:{upload_id}::")
         self._persist(upload_id, content_id, filename, leaflet, names, method, pages_total, pages_ocr, found,

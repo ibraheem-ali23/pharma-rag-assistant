@@ -57,13 +57,6 @@ ANSWER_INSTRUCTIONS: dict[str, str] = {
            "واذكر التحذيرات كما وردت، ولا تكرر الجمل. إذا لم تجد الإجابة في المصادر فاجعل found=false."),
 }
 
-# Arabic translation pass for local models: a short answer is translated on its own, without RAG context or JSON.
-TRANSLATE_TO_ARABIC_SYSTEM = (
-    "أنت مترجم طبي. ترجم النص الذي يرسله المستخدم إلى العربية الفصحى بدقة ووضوح. "
-    "أبقِ أسماء الأدوية والأرقام والوحدات وعلامات المصادر مثل [S1] كما هي في أماكنها. "
-    "لا تضف أي معلومة ولا تحذف شيئًا. اكتب الترجمة العربية فقط."
-)
-
 # Appended when an answer to an Arabic question came back in English (small models follow English sources).
 ARABIC_ONLY_REMINDER = ("تنبيه: إجابتك السابقة لم تكن بالعربية. اكتب قيمة answer باللغة العربية فقط "
                         "(ترجم معلومات المصادر إلى العربية) مع إبقاء أرقام المصادر مثل [S1].")

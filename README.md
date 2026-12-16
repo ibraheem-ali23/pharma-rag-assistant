@@ -5,7 +5,9 @@ Bilingual (Arabic/English) RAG over official openFDA drug labels — running **e
 ## Fully local AI pipeline
 
 Every AI step runs locally by default; no question, recording or leaflet leaves the computer, and the app keeps
-working with Wi-Fi switched off.
+working with Wi-Fi switched off. The one exception is optional: with `ANSWER_TRANSLATOR=online` (the default) the
+short English answer to an Arabic question is sent to a free online translator (Google Translate, then MyMemory);
+`ANSWER_TRANSLATOR=local` keeps that step offline too.
 
 | Stage | Local component |
 |---|---|
@@ -14,6 +16,7 @@ working with Wi-Fi switched off.
 | Embeddings | **FastEmbed** ONNX `paraphrase-multilingual-MiniLM-L12-v2` (no PyTorch) |
 | Retrieval | **ChromaDB** (persistent, cosine) + **BM25** (Snowball EN/AR) fused with RRF |
 | Speech-to-text | **faster-whisper** `tiny` (~75 MB), int8 on CPU (CTranslate2, no PyTorch), Arabic/English auto-detect |
+| Arabic answers | The 1.5B model answers in English (where it is accurate), then only the short answer is translated: Google Translate or MyMemory via **deep-translator** when online, else the **local model with a medical glossary** plus a sanitizer (e.g. "10 أطعمة" → "10 أقراص"); `[S#]` markers never pass through a translator |
 | Text-to-speech | edge-tts neural voices when online → gTTS → **offline Windows SAPI voices** (Microsoft Hoda ar-EG, Zira/David en-US) |
 | Digital PDFs | **PyMuPDF** text extraction + header heuristics |
 

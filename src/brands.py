@@ -24,6 +24,7 @@ class DrugMention:
     matched_text: str
     alias: str
     exact: bool
+    upload_ids: tuple[str, ...] = ()  # set when the name was introduced by user upload(s), not by openFDA / mapping
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,18 @@ class BrandNote:
     brand: str
     note_en: str
     note_ar: str
+
+
+# Arabic letters that differ only by their dots: OCR of a photographed leaflet often confuses them
+# ("تركافيكس" read as "نر كافيكس"), so names taken from uploads are also matched on their dotless form.
+_RASM_CLASSES = ("بتثنيىئ", "جحخ", "دذ", "رز", "سش", "صض", "طظ", "عغ", "فق", "هة", "اأإآ", "وؤ")
+_RASM_MAP = str.maketrans({c: group[0] for group in _RASM_CLASSES for c in group})
+_MIN_RASM_LEN = 5
+
+
+def _rasm(norm_ar: str) -> str:
+    """Dotless Arabic form without spaces: names that OCR misread by a dot (ت/ن, ج/ح, ...) share it."""
+    return norm_ar.replace(" ", "").translate(_RASM_MAP)
 
 
 def _skeleton(norm_ar: str) -> str:
@@ -64,7 +77,9 @@ class BrandResolver:
         self.generic_to_brands: dict[str, list[str]] = {}
         self.product_notes: dict[str, str] = {}
         self._brand_notes: dict[str, BrandNote] = {}  # normalized alias -> note
-        self._ar_skeletons: dict[str, str] = {}
+        self._ar_skeletons: dict[str, str] = {}  # consonant skeleton -> alias
+        self._upload_aliases: dict[str, set[str]] = {}  # alias only an upload introduced -> upload ids
+        self._upload_rasm: dict[str, str] = {}  # dotless form of such an Arabic alias -> alias
         self._max_ngram = 1
 
         for p in sorted(leaflets_dir.glob("*.json")):
@@ -91,7 +106,7 @@ class BrandResolver:
         if registry_path is not None and registry_path.exists():
             registry = json.loads(registry_path.read_text(encoding="utf-8"))
             for entry in registry.get("uploads", []):
-                self.register(entry["drug_generic"], entry.get("names", []))
+                self.register(entry["drug_generic"], entry.get("names", []), upload_id=entry.get("upload_id"))
 
     def _add(self, name: str, generic: str) -> None:
         norm = normalize_for_match(name)
@@ -99,7 +114,7 @@ class BrandResolver:
             return
         self.alias_to_generic.setdefault(norm, generic)
         if contains_arabic(norm) and len(skel := _skeleton(norm)) >= 4:
-            self._ar_skeletons.setdefault(skel, generic)
+            self._ar_skeletons.setdefault(skel, norm)
         self._max_ngram = max(self._max_ngram, len(norm.split()))
 
     # ------------------------------------------------------------------ public API
@@ -107,8 +122,21 @@ class BrandResolver:
     def generics(self) -> set[str]:
         return set(self.alias_to_generic.values())
 
-    def register(self, generic: str, names: list[str]) -> None:
-        """Register a (possibly new) drug and its names so it is immediately resolvable."""
+    def register(self, generic: str, names: list[str], upload_id: str | None = None) -> None:
+        """Register a (possibly new) drug and its names so it is immediately resolvable.
+
+        With `upload_id`, names that no openFDA leaflet or brand-mapping entry already used are remembered as
+        that upload's own names, so a question using them can be answered from the uploaded leaflet first.
+        """
+        if upload_id:
+            for name in names:
+                norm = normalize_for_match(name)
+                if not norm or norm in (generic, generic.replace("_", " ")):
+                    continue
+                if norm not in self.alias_to_generic or norm in self._upload_aliases:
+                    self._upload_aliases.setdefault(norm, set()).add(upload_id)
+                    if contains_arabic(norm) and len(r := _rasm(norm)) >= _MIN_RASM_LEN:
+                        self._upload_rasm.setdefault(r, norm)
         for name in (generic, generic.replace("_", " "), *names):
             self._add(name, generic)
         brands = [n for n in names if normalize_for_match(n) != normalize_for_match(generic)]
@@ -173,19 +201,25 @@ class BrandResolver:
         candidates = _prefix_variants(span) if contains_arabic(span) else [span]
         for cand in candidates:
             if cand in self.alias_to_generic:
-                return DrugMention(self.alias_to_generic[cand], span, cand, exact=True)
+                return self._mention(span, cand, exact=True)
         if not allow_fuzzy:
             return None
         for cand in candidates:
             if contains_arabic(cand):
                 skel = _skeleton(cand)
                 if len(skel) >= 4 and skel in self._ar_skeletons:
-                    return DrugMention(self._ar_skeletons[skel], span, cand, exact=False)
+                    return self._mention(span, self._ar_skeletons[skel], exact=False)
+                if len(r := _rasm(cand)) >= _MIN_RASM_LEN and r in self._upload_rasm:
+                    return self._mention(span, self._upload_rasm[r], exact=False)
             if len(cand) >= _MIN_FUZZY_LEN:
                 close = difflib.get_close_matches(cand, self.alias_to_generic.keys(), n=1, cutoff=_FUZZY_RATIO)
                 if close:
-                    return DrugMention(self.alias_to_generic[close[0]], span, close[0], exact=False)
+                    return self._mention(span, close[0], exact=False)
         return None
+
+    def _mention(self, span: str, alias: str, exact: bool) -> DrugMention:
+        uploads = tuple(sorted(self._upload_aliases.get(alias, ())))
+        return DrugMention(self.alias_to_generic[alias], span, alias, exact=exact, upload_ids=uploads)
 
 
 @lru_cache(maxsize=1)

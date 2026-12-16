@@ -381,7 +381,8 @@ def test_tts_endpoint_validation(client: TestClient, payload: dict[str, Any]) ->
 # ----------------------------------------------------------------------------- /upload-leaflet
 
 def test_upload_pdf_then_duplicate_is_skipped(client: TestClient, isolated_index) -> None:
-    before = client.get("/health").json()["total_chunks"]
+    health = client.get("/health").json()
+    before, uploads_before = health["total_chunks"], health["source_types"].get("user_upload", 0)
     pdf = text_pdf(TAMIFLU_TEXT)
     resp = client.post("/upload-leaflet", files={"file": ("tamiflu.pdf", pdf, "application/pdf")})
     assert resp.status_code == 200
@@ -394,7 +395,7 @@ def test_upload_pdf_then_duplicate_is_skipped(client: TestClient, isolated_index
 
     listed = client.get("/drugs", params={"q": "tamiflu"}).json()["drugs"]
     assert [d["source_type"] for d in listed] == ["user_upload"]
-    assert client.get("/health").json()["source_types"]["user_upload"] == up["chunks_added"]
+    assert client.get("/health").json()["source_types"]["user_upload"] == uploads_before + up["chunks_added"]
 
     chat = client.post("/chat", json={"query": "What is the Tamiflu dose for adults?"}).json()
     assert chat["detected_drugs"] == ["oseltamivir"] and chat["citations"][0]["source_type"] == "user_upload"

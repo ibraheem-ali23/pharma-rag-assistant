@@ -13,6 +13,9 @@ from src.ingestion.uploader import LeafletUploader, OcrEngine
 from src.ingestion.windows_ocr import default_ocr
 from src.rag.engine import PharmaLensEngine
 from src.rag.llm import LLMClient, LLMError, create_llm, describe_llm
+from src.rag.translation import (
+    AnswerTranslator, GoogleAnswerTranslator, LocalAnswerTranslator, MyMemoryAnswerTranslator, TranslatorChain,
+)
 from src.text_utils import contains_arabic, normalize_for_match
 from src.voice.audio_handler import GeminiTranscriber, SpeechToText, TextToSpeech, Transcriber
 from src.voice.sapi_tts import default_offline_synth
@@ -105,6 +108,17 @@ class Services:
         return drugs
 
 
+def build_answer_translator(settings: Settings, llm: LLMClient | None) -> TranslatorChain | None:
+    """Translator for Arabic answers of a local model (None: cloud model, or ANSWER_TRANSLATOR=off)."""
+    if not settings.is_local or settings.answer_translator == "off" or not hasattr(llm, "generate_text"):
+        return None
+    chain: list[AnswerTranslator] = []
+    if settings.answer_translator == "online":
+        chain += [GoogleAnswerTranslator(), MyMemoryAnswerTranslator()]
+    chain.append(LocalAnswerTranslator(llm))  # type: ignore[arg-type]
+    return TranslatorChain(chain)
+
+
 def build_transcriber(settings: Settings, llm_provider: object) -> Transcriber:
     if settings.stt_provider == "gemini":
         return GeminiTranscriber(llm_provider)  # type: ignore[arg-type]
@@ -140,7 +154,7 @@ def build_services(settings: Settings | None = None, warm: bool = True) -> Servi
     llm = create_llm(settings)
     if llm is None:
         log.warning("No answer model configured: guardrails and search work, answers/OCR will be unavailable")
-    engine = PharmaLensEngine(index=index, llm=llm)
+    engine = PharmaLensEngine(index=index, llm=llm, translator=build_answer_translator(settings, llm))
     ocr = default_ocr()
     services = Services(
         engine=engine,
