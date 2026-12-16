@@ -97,6 +97,15 @@ class LlamaCppClient:
             last_error = f"expected a JSON object, got {type(result).__name__}"
         raise LLMError(f"local model {self.model}: {last_error}")
 
+    def generate_text(self, system: str, text: str, max_tokens: int = 500) -> str:
+        """Plain-text completion without a JSON grammar (e.g. translating a short answer)."""
+        return self._chat({
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": text}],
+            "stream": False, "temperature": self.temperature, "max_tokens": max_tokens,
+            "repeat_penalty": REPEAT_PENALTY,
+        }).strip()
+
     # ------------------------------------------------------------------ server helpers
     def is_running(self) -> bool:
         """True once the server is up AND the model is loaded."""

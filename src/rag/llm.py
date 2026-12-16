@@ -72,6 +72,12 @@ class LLMClient(Protocol):
     def generate_json(self, system: str, parts: list[ContentPart], schema: dict[str, Any]) -> dict[str, Any]: ...
 
 
+class TextGenerator(Protocol):
+    """Optional plain-text generation (no JSON schema): used for the short Arabic translation pass."""
+
+    def generate_text(self, system: str, text: str, max_tokens: int = 500) -> str: ...
+
+
 def accepts_images(llm: object) -> bool:
     """Whether the client can read images itself (only the cloud provider; local OCR handles them otherwise)."""
     return bool(getattr(llm, "accepts_images", False))

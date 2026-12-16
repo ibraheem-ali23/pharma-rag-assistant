@@ -106,6 +106,10 @@ class OllamaClient:
         self._chat({"model": model or self.model, "messages": [], "keep_alive": self.keep_alive}, expect_message=False)
         return round(time.perf_counter() - t0, 2)
 
+    def generate_text(self, system: str, text: str, max_tokens: int = 500) -> str:
+        """Plain-text completion without a JSON format (e.g. translating a short answer)."""
+        return self._chat(self._body(self.model, system, text, fmt=None, num_predict=max_tokens)).strip()
+
     # ------------------------------------------------------------------ internals
     @staticmethod
     def _text(parts: list[ContentPart]) -> str:

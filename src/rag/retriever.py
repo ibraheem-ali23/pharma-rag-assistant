@@ -22,6 +22,9 @@ from src.text_utils import normalize_for_match
 INTERACTION_SECTIONS = ("drug_interactions", "warnings_and_precautions")
 CROSS_MENTION_BOOST = 1.6
 PRIMARY_SECTION_BOOST = 1.25  # extra weight for the first interaction section
+# Leaflet sections open with their summary ("Risk Summary: avoid use from 30 weeks ..."); with only 3 chunks for a
+# local model, that opening chunk must not lose to detail chunks such as animal studies.
+LEAD_CHUNK_BOOST = 1.6
 
 # Pharmacological class terms a leaflet may use instead of the other drug's name.
 CLASS_TERMS: dict[str, tuple[str, ...]] = {
@@ -82,13 +85,35 @@ class Retriever:
             return [self._wrap(h) for h in hits]
         if analysis.intent is Intent.INTERACTION and len(drugs) >= 2:
             return self._interaction(analysis, drugs, k)
+        if analysis.overview and len(drugs) == 1:
+            return self._overview(analysis, drugs[0], k)
         if len(drugs) == 1:
+            targeted = set(analysis.sections)
+
+            def lead_boost(chunk: Chunk) -> float:
+                return LEAD_CHUNK_BOOST if chunk.section in targeted and chunk.chunk_id.endswith("::000") else 1.0
+
             hits = self.index.search_with(analysis.dense_query, analysis.sparse_query, top_k=k,
-                                          drugs=drugs, sections=analysis.sections)
+                                          drugs=drugs, sections=analysis.sections, extra_boost=lead_boost)
             return [self._wrap(h) for h in hits]
         return self._per_drug(analysis, drugs, k, analysis.sections)
 
     # ------------------------------------------------------------------ strategies
+    def _overview(self, analysis: RAGQueryAnalysis, drug: str, k: int) -> list[RetrievedChunk]:
+        """Bare drug name: the opening chunk of indications, then dosage, then warnings (in leaflet order)."""
+        out: list[RetrievedChunk] = []
+        for section in analysis.sections:
+            first = min((c for c in self.index.chunks.values() if c.drug_generic == drug and c.section == section),
+                        key=lambda c: c.chunk_id, default=None)
+            if first is not None:
+                out.append(RetrievedChunk(first, 1.0 / (len(out) + 1), None, None))
+        if len(out) < k:  # a leaflet missing some of these sections: fill up with the best general matches
+            seen = {r.chunk.chunk_id for r in out}
+            hits = self.index.search_with(analysis.dense_query, analysis.sparse_query, top_k=k, drugs=[drug],
+                                          sections=analysis.sections)
+            out += [self._wrap(h) for h in hits if h.chunk.chunk_id not in seen]
+        return out[:k]
+
     def _per_drug(self, analysis: RAGQueryAnalysis, drugs: list[str], k: int, sections: list[str]) -> list[RetrievedChunk]:
         """Equal share per drug so every mentioned drug is represented; each search is filtered to ONE drug."""
         each = max(3, math.ceil(k / len(drugs)))

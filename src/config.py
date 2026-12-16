@@ -100,10 +100,11 @@ class Settings:
 
     @property
     def top_k(self) -> int:
-        """Chunks sent to the LLM: fewer for a small local model (faster prompt processing on CPU)."""
+        """Chunks sent to the LLM: 3 for a small local model (faster prompt processing on CPU, and fewer English
+        tokens drowning out an Arabic question), 8 for the cloud model."""
         if self.rag_top_k > 0:
             return self.rag_top_k
-        return 5 if self.is_local else 8
+        return 3 if self.is_local else 8
 
 
 def get_settings() -> Settings:

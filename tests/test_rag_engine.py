@@ -525,3 +525,105 @@ def test_empty_brackets_written_by_the_model_are_removed(index) -> None:
     llm = FakeLLM({"found": True, "answer": "قد يسبب انغلاق القناة الشريانية () عند الجنين [S1].", "used_sources": ["S1"]})
     r = make_engine(index, llm).ask("هل كتافلام آمن أثناء الحمل؟")
     assert "()" not in r.answer and r.answer.startswith("قد يسبب انغلاق القناة الشريانية عند الجنين")
+
+
+# ----------------------------------------------------------------------------- drug switch, bare names, Arabic pass
+
+class TranslatingLLM(FakeLLM):
+    """A local model that answers in English and translates on request (generate_text)."""
+
+    def __init__(self, reply: dict, translation: str) -> None:
+        super().__init__(reply)
+        self.translation = translation
+        self.translations: list[tuple[str, str]] = []
+
+    def generate_text(self, system: str, text: str, max_tokens: int = 500) -> str:
+        self.translations.append((system, text))
+        return self.translation
+
+
+def test_switching_drug_drops_the_previous_drugs_history(index) -> None:
+    llm = FakeLLM({"found": True, "answer": "Take 400 mg every 4 to 6 hours [S1].", "used_sources": ["S1"]})
+    engine = make_engine(index, llm)
+    engine.ask("What is the dose of Brufen with aspirin?", session_id="switch")
+    engine.ask("زيلوريك", session_id="switch")
+    prompt = llm.last_prompt
+    assert "RECENT CONVERSATION" not in prompt and "Brufen" not in prompt and "400 mg" not in prompt
+    assert {d for d, _ in prompt_sources(llm)} == {"allopurinol"}
+
+
+def test_follow_up_about_the_same_drug_keeps_history(index) -> None:
+    llm = FakeLLM({"found": True, "answer": "Usual dose 300 mg [S1].", "used_sources": ["S1"]})
+    engine = make_engine(index, llm)
+    engine.ask("What is the dose of Zyloric?", session_id="same")
+    engine.ask("And its side effects?", session_id="same")
+    assert "RECENT CONVERSATION" in llm.last_prompt and "What is the dose of Zyloric?" in llm.last_prompt
+    engine.ask("Zyloric side effects in pregnancy?", session_id="same")  # names the same drug again
+    assert "RECENT CONVERSATION" in llm.last_prompt
+
+
+@pytest.mark.parametrize("query,generic", [("زيلوريك", "allopurinol"), ("Panadol", "acetaminophen"),
+                                           ("ما هو زيلوريك؟", "allopurinol")])
+def test_bare_drug_name_targets_an_indications_overview(analyzer, retriever, query: str, generic: str) -> None:
+    a = analyzer.analyze(query)
+    assert a.drugs == [generic] and a.overview and a.sections[0] == "indications_and_usage"
+    results = retriever.retrieve(a, top_k=3)
+    assert [r.chunk.section for r in results] == ["indications_and_usage", "dosage_and_administration",
+                                                  "warnings_and_precautions"]
+    assert all(r.chunk.drug_generic == generic for r in results)
+
+
+def test_a_real_question_is_not_an_overview(analyzer) -> None:
+    for q in ("زيلوريك جرعة", "What is the dose of Panadol?", "Can I take Brufen with Concor?"):
+        assert not analyzer.analyze(q).overview, q
+
+
+def test_bare_drug_name_prompt_asks_for_an_overview(index) -> None:
+    llm = FakeLLM({"found": True, "answer": "يستخدم لعلاج النقرس [S1].", "used_sources": ["S1"]})
+    make_engine(index, llm).ask("زيلوريك")
+    assert "only the drug name" in llm.last_prompt and prompt_sources(llm)[0] == ("allopurinol", "indications_and_usage")
+
+
+def test_english_local_reply_is_translated_to_arabic_keeping_citations(index) -> None:
+    llm = TranslatingLLM({"found": True, "answer": "Allopurinol is used to treat gout [S1]. Usual dose is 300 mg [S2].",
+                          "used_sources": ["S1", "S2"]},
+                         translation="يُستخدم ألوبيورينول لعلاج النقرس [S1]. الجرعة المعتادة 300 مجم [S2].")
+    r = make_engine(index, llm).ask("زيلوريك")
+    assert len(llm.calls) == 1 and len(llm.translations) == 1            # one RAG call + one translation pass
+    system, text = llm.translations[0]
+    assert "مترجم" in system and text.startswith("Allopurinol is used") and "SOURCES" not in text
+    assert r.answer == "يُستخدم ألوبيورينول لعلاج النقرس [S1]. الجرعة المعتادة 300 مجم [S2]."
+    assert [c.source_id for c in r.citations] == ["S1", "S2"] and r.found
+
+
+def test_translation_that_drops_citations_gets_them_back(index) -> None:
+    llm = TranslatingLLM({"found": True, "answer": "Used to treat gout [S1].", "used_sources": ["S1"]},
+                         translation="يُستخدم لعلاج النقرس.")
+    r = make_engine(index, llm).ask("زيلوريك")
+    assert r.answer == "يُستخدم لعلاج النقرس. [S1]" and [c.source_id for c in r.citations] == ["S1"]
+
+
+def test_failed_translation_keeps_the_english_answer(index) -> None:
+    llm = TranslatingLLM({"found": True, "answer": "Used to treat gout [S1].", "used_sources": ["S1"]},
+                         translation="Used to treat gout [S1].")
+    assert make_engine(index, llm).ask("زيلوريك").answer == "Used to treat gout [S1]."
+
+
+def test_arabic_answers_are_not_translated(index) -> None:
+    llm = TranslatingLLM({"found": True, "answer": "يُستخدم Zyloric لعلاج النقرس [S1].", "used_sources": ["S1"]},
+                         translation="unused")
+    make_engine(index, llm).ask("زيلوريك")
+    assert llm.translations == []
+
+
+def test_translation_leaking_other_scripts_keeps_the_english_answer(index) -> None:
+    llm = TranslatingLLM({"found": True, "answer": "Usual adult dose is 300 mg [S1].", "used_sources": ["S1"]},
+                         translation="剂量 usual للبالغين هو 300 ملغ يوميا [S1].")
+    assert make_engine(index, llm).ask("زيلوريك").answer == "Usual adult dose is 300 mg [S1]."
+
+
+def test_pregnancy_question_ranks_the_section_risk_summary_first(analyzer, retriever) -> None:
+    for q in ("هل كتافلام آمن أثناء الحمل؟", "Is Cataflam safe during pregnancy?"):
+        top = retriever.retrieve(analyzer.analyze(q), top_k=3)
+        assert top[0].chunk.chunk_id == "diclofenac::pregnancy_and_lactation::000", q
+        assert "30 weeks" in top[0].chunk.text

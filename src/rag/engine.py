@@ -12,7 +12,7 @@ from src.config import get_settings
 from src.rag.llm import ContentPart, LLMClient, LLMError, LLMQuotaError, create_llm
 from src.rag.memory import ConversationMemory, Turn
 from src.rag.prompts import (
-    ANSWER_INSTRUCTIONS, ANSWER_SCHEMA, ARABIC_ONLY_REMINDER, DISCLAIMER, EMERGENCY, LANGUAGE_NAMES, NOT_FOUND, OUT_OF_SCOPE, SYSTEM_PROMPT,
+    ANSWER_INSTRUCTIONS, ANSWER_SCHEMA, ARABIC_ONLY_REMINDER, DISCLAIMER, TRANSLATE_TO_ARABIC_SYSTEM, EMERGENCY, LANGUAGE_NAMES, NOT_FOUND, OUT_OF_SCOPE, SYSTEM_PROMPT,
     UNSAFE_REFUSAL, section_label,
 )
 from src.rag.query_analyzer import Intent, QueryAnalyzer, RAGQueryAnalysis
@@ -47,6 +47,18 @@ def strip_foreign_script(answer: str) -> str:
     if cleaned != answer:
         log.warning("removed CJK characters leaked into the answer")
     return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+
+
+_ARABIC_LETTER_RE = re.compile(r"[\u0621-\u064a]")
+_LATIN_LETTER_RE = re.compile(r"[A-Za-z]")
+MOSTLY_ARABIC = 0.6  # share of Arabic letters; drug names and units in Latin script stay below this
+
+
+def is_mostly_arabic(text: str) -> bool:
+    """True when at least 60% of the letters (citation markers aside) are Arabic."""
+    text = _CITE_RE.sub("", text)
+    ar, lat = len(_ARABIC_LETTER_RE.findall(text)), len(_LATIN_LETTER_RE.findall(text))
+    return ar > 0 and ar >= MOSTLY_ARABIC * (ar + lat)
 
 
 # "safe" / "آمن" claims: a small model echoes the question ("هل ... آمن؟") as "it is considered safe".
@@ -173,8 +185,10 @@ class PharmaLensEngine:
         prompt = self._build_prompt(a, sources, notes, session_id)
         try:
             result = self.llm.generate_json(system, prompt, ANSWER_SCHEMA)
-            if lang == "ar" and result.get("found") and not contains_arabic(str(result.get("answer", ""))):
-                # Small local models sometimes drift into the language of the (English) sources: ask once more.
+            translate = getattr(self.llm, "generate_text", None)
+            if lang == "ar" and result.get("found") and translate is None \
+                    and not contains_arabic(str(result.get("answer", ""))):
+                # A model without a plain-text mode drifted into English: ask it once more for Arabic.
                 log.info("answer to an Arabic question came back without Arabic text; regenerating in Arabic")
                 result = self.llm.generate_json(system, [*prompt, ARABIC_ONLY_REMINDER], ANSWER_SCHEMA)
         except LLMError as exc:
@@ -188,6 +202,8 @@ class PharmaLensEngine:
                                error="quota_exhausted" if quota else "llm_unavailable", **base)
 
         answer = normalize_citations(strip_empty_refs(strip_foreign_script(str(result.get("answer", "")))), sources)
+        if lang == "ar" and answer and result.get("found") and not is_mostly_arabic(answer):
+            answer = self._translate_to_arabic(answer, sources)
         answer = remove_unsupported_safety_claims(answer, [rc.chunk.text for rc in sources.values()])
         inline = _CITE_RE.findall(answer)
         listed = [f"S{n}" for s in result.get("used_sources", []) or [] for n in _CITE_NUM_RE.findall(str(s))]
@@ -205,7 +221,7 @@ class PharmaLensEngine:
         self, a: RAGQueryAnalysis, sources: dict[str, RetrievedChunk], notes: list[str], session_id: str
     ) -> list[ContentPart]:
         lines: list[str] = []
-        history = self.memory.history(session_id)
+        history = self._relevant_history(a, session_id)
         if history:
             lines.append("RECENT CONVERSATION (for context only, not a source):")
             for t in history[-3:]:
@@ -220,6 +236,9 @@ class PharmaLensEngine:
                 for d in a.drugs
             )
             lines.append(f"DRUGS IN FOCUS: {focus}" + (" (carried over from the previous question)" if a.carried_over else ""))
+        if a.overview:
+            lines.append("TASK: The user sent only the drug name. Give a short overview from the SOURCES: what the "
+                         "drug is used for, the usual dose, and the most important warning.")
         if a.intent is Intent.INTERACTION:
             lines.append("TASK: The user asks about using these drugs together. Report what each leaflet says about "
                          "the other drug or its class, and say explicitly if no interaction between them is mentioned.")
@@ -235,6 +254,49 @@ class PharmaLensEngine:
         return ["\n".join(lines)]
 
     # ------------------------------------------------------------------ helpers
+    def _translate_to_arabic(self, answer: str, sources: dict[str, RetrievedChunk]) -> str:
+        """Small local models drift into the English of the sources: translate just the short answer.
+
+        One plain-text call with a short Arabic system prompt (no sources, no JSON) is far more reliable on a 1.5B
+        model than RAG + JSON + translation at once. Citation markers are kept; if the translation loses or
+        invents any, the original markers are re-attached at the end. On failure the English answer is kept.
+        """
+        translate = getattr(self.llm, "generate_text", None)
+        if translate is None:
+            return answer
+        markers = list(dict.fromkeys(_CITE_RE.findall(answer)))
+        t0 = time.perf_counter()
+        try:
+            out = translate(TRANSLATE_TO_ARABIC_SYSTEM, answer, max_tokens=min(900, 60 + 3 * len(answer) // 2))
+        except LLMError as exc:
+            log.warning("Arabic translation pass failed: %s", exc)
+            return answer
+        if _CJK_RE.search(out):  # the model lost track of the language: a garbled translation is worse than English
+            log.warning("Arabic translation pass leaked other scripts; keeping the original answer")
+            return answer
+        out = normalize_citations(strip_empty_refs(out), sources)
+        if not is_mostly_arabic(out):
+            log.warning("Arabic translation pass did not return Arabic; keeping the original answer")
+            return answer
+        if set(_CITE_RE.findall(out)) != set(markers):
+            out = re.sub(r"[ \t]{2,}", " ", _CITE_RE.sub("", out)).strip()
+            out += (" " + "".join(f"[{m}]" for m in markers)) if markers else ""
+        log.info("translated the answer to Arabic in %.1fs", time.perf_counter() - t0)
+        return out
+
+    def _relevant_history(self, a: RAGQueryAnalysis, session_id: str) -> list[Turn]:
+        """Earlier turns worth showing the model: never turns about other drugs.
+
+        A question that names its own drug(s) only sees turns about exactly those drugs (asking "زيلوريك" right
+        after an ibuprofen question must not mix ibuprofen facts into the allopurinol answer). A follow-up that
+        inherited its drugs, or a general question with no drug, keeps the recent turns.
+        """
+        history = self.memory.history(session_id)
+        if a.drugs:
+            current = set(a.drugs)
+            history = [t for t in history if set(t.drugs) == current]
+        return history[-3:]
+
     def _notes(self, a: RAGQueryAnalysis) -> list[str]:
         notes = [n.note_ar if a.language == "ar" else n.note_en for n in a.brand_notes]
         if not a.brand_notes:  # leaflet-level caveat (e.g. strength of the indexed label)

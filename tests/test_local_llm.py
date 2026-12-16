@@ -188,7 +188,7 @@ def test_llamacpp_with_qwen_1_5b_is_the_default(monkeypatch: pytest.MonkeyPatch)
         monkeypatch.delenv(name, raising=False)
     s = Settings()
     assert s.llm_provider == "llamacpp" and s.is_local and s.stt_provider == "local" and s.whisper_model == "tiny"
-    assert s.llama_server_url == "http://127.0.0.1:11434" and s.top_k == 5
+    assert s.llama_server_url == "http://127.0.0.1:11434" and s.top_k == 3
     assert s.llama_model_path == get_settings().llama_model_path.parent / f"{MODEL}.gguf"
     assert s.llama_model_path.parent.name == "models" and s.llama_server_bin.parts[-3:] == ("bin", "llama",
                                                                                              "llama-server.exe")
@@ -340,3 +340,19 @@ def test_live_local_model_returns_schema_valid_json(live_llm) -> None:
     assert set(out) >= {"found", "answer", "used_sources"}
     assert time.perf_counter() - t0 < get_settings().llm_timeout_s
 
+
+
+def test_llamacpp_generate_text_is_plain_text_without_a_grammar() -> None:
+    rec = Recorder(completion("الآثار الجانبية الأكثر شيوعًا هي الإسهال [S1]."))
+    out = llama(rec).generate_text("ترجم", "The most common side effect is diarrhea [S1].", max_tokens=120)
+    assert out == "الآثار الجانبية الأكثر شيوعًا هي الإسهال [S1]."
+    body = rec.bodies[0]
+    assert "response_format" not in body and body["max_tokens"] == 120 and body["repeat_penalty"] == 1.1
+    assert body["messages"] == [{"role": "system", "content": "ترجم"},
+                                {"role": "user", "content": "The most common side effect is diarrhea [S1]."}]
+
+
+def test_ollama_generate_text_has_no_format() -> None:
+    rec = Recorder(ollama_reply("نص عربي [S1]"))
+    assert ollama(rec).generate_text("ترجم", "text [S1]", max_tokens=90) == "نص عربي [S1]"
+    assert "format" not in rec.bodies[0] and rec.bodies[0]["options"]["num_predict"] == 90

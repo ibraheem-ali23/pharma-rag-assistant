@@ -84,6 +84,13 @@ _FOLLOW_UP_CUES = (
 
 _WORD_RE = re.compile(r"\w+")
 
+# A message that is only a drug name ("زيلوريك", "Panadol?", "what is Zyloric") asks for an overview.
+OVERVIEW_SECTIONS: tuple[str, ...] = ("indications_and_usage", "dosage_and_administration", "warnings_and_precautions")
+_OVERVIEW_FILLER: frozenset[str] = frozenset(normalize_for_match(w) for w in (
+    "drug", "medicine", "medication", "tablet", "tablets", "what", "is", "tell", "me", "about", "info",
+    "دواء", "الدواء", "علاج", "حبوب", "اقراص", "ما", "هو", "هي", "ايه", "اية", "عن", "معلومات",
+))
+
 
 def _has_phrase(norm: str, phrases: tuple[str, ...]) -> bool:
     """Phrase match on normalized text: multi-word = substring; single word = token prefix (EN) / substring (AR)."""
@@ -104,6 +111,12 @@ def _has_phrase(norm: str, phrases: tuple[str, ...]) -> bool:
     return False
 
 
+def _only_drug_names(norm: str, mentions: list[DrugMention]) -> bool:
+    """True when nothing but the drug name(s) and filler words ("دواء", "what is") remains in the message."""
+    named = {t for m in mentions for t in m.matched_text.split()}
+    return all(t in named or t in _OVERVIEW_FILLER for t in norm.split())
+
+
 def detect_language(text: str) -> Language:
     """Arabic if Arabic words are at least as common as Latin words (brand names in Latin don't flip it)."""
     words = _WORD_RE.findall(text)
@@ -121,6 +134,7 @@ class RAGQueryAnalysis:
     drugs: list[str] = field(default_factory=list)
     sections: list[str] = field(default_factory=list)
     carried_over: bool = False
+    overview: bool = False  # only a drug name was sent: answer what it is used for, its dose and key warnings
     red_flag: bool = False
     brand_notes: list[BrandNote] = field(default_factory=list)
     dense_query: str = ""
@@ -129,7 +143,8 @@ class RAGQueryAnalysis:
     def to_dict(self) -> dict[str, object]:
         return {
             "query": self.query, "language": self.language, "intent": self.intent.value, "drugs": self.drugs,
-            "sections": self.sections, "carried_over": self.carried_over, "red_flag": self.red_flag,
+            "sections": self.sections, "carried_over": self.carried_over, "overview": self.overview,
+            "red_flag": self.red_flag,
         }
 
 
@@ -164,6 +179,10 @@ class QueryAnalyzer:
             sections = [*sections, "drug_interactions"]
         if intent in (Intent.UNSAFE, Intent.OUT_OF_SCOPE):
             drugs, carried = [], False
+        overview = intent is Intent.LEAFLET and len(drugs) == 1 and not carried and not sections \
+            and _only_drug_names(norm, mentions)
+        if overview:
+            sections = list(OVERVIEW_SECTIONS)
 
         notes = [n for m in mentions if (n := self.resolver.brand_note(m)) is not None]
         drug_terms = " ".join(d.replace("_", " ") for d in drugs)
@@ -171,7 +190,7 @@ class QueryAnalyzer:
         dense = f"{query} | {drug_terms} {section_terms}".strip(" |") if (drug_terms or section_terms) else query
         return RAGQueryAnalysis(
             query=query, language=language, intent=intent, mentions=mentions, drugs=drugs, sections=sections,
-            carried_over=carried, red_flag=red_flag, brand_notes=notes,
+            carried_over=carried, overview=overview, red_flag=red_flag, brand_notes=notes,
             dense_query=dense, sparse_query=f"{query} {drug_terms} {section_terms}".strip(),
         )
 
