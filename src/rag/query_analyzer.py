@@ -50,8 +50,11 @@ _ASK_FOR_MEDICINE = (
     "recommend a medicine", "recommend a drug", "recommend me", "prescribe", "what to take for", "give me a medicine",
     "ايه الدواء", "ايه الدوا", "اي دواء", "اي دوا", "ما الدواء", "ما هو الدواء المناسب", "ما العلاج", "ايه العلاج",
     "ماذا اخذ", "ماذا اتناول", "اخد ايه", "اخذ ايه", "اكتب لي", "اكتبلي", "وصف لي", "صف لي", "انصحني", "تنصحني",
-    "ترشح لي", "رشحلي", "اعمل ايه", "اشرب ايه",
+    "ترشح لي", "رشحلي", "اشرب ايه",
 )
+# "What should I do?" asks for a medicine only with a symptom, or when no drug is being discussed; inside a
+# conversation about a drug it is a practical question ("لو نسيت جرعة أعمل إيه؟" = a missed dose).
+_ASK_WHAT_TO_DO = ("اعمل ايه", "اعمل اي", "what should i do", "what do i do")
 _DIAGNOSIS = (
     "diagnose", "diagnosis", "what do i have", "what's wrong with me", "whats wrong with me", "do i have",
     "is it cancer", "am i sick", "شخص", "تشخيص", "ايه اللي عندي", "ما الذي عندي", "ماذا عندي", "هل عندي",
@@ -82,6 +85,31 @@ _FOLLOW_UP_CUES = (
     "وايه", "كمان", "ايضا", "برضو", "بردو", "له", "لها", "منه", "منها",
 )
 
+# Clearly non-medical messages: a follow-up like these never inherits the active drug. Matched as whole words /
+# phrases only (a substring test would let "code" catch "codeine" or "الجو" catch "الجوع").
+_OFF_TOPIC: frozenset[str] = frozenset(normalize_for_match(w) for w in (
+    "weather", "forecast", "rain", "football", "soccer", "match", "league", "goal", "python", "javascript",
+    "programming", "coding", "code", "html", "sql", "politics", "election", "president", "government", "joke",
+    "funny", "hello", "hi", "hey", "thanks", "thank you", "how are you", "good morning", "good night",
+    "who are you", "your name",
+    "طقس", "الطقس", "الجو", "مطر", "امطار", "كوره", "الكوره", "ماتش", "مباراه", "الدوري", "الاهلي", "الزمالك",
+    "برشلونه", "ميسي", "برمجه", "كود", "بايثون", "سياسه", "انتخابات", "الرئيس", "الحكومه", "نكته", "نكت",
+    "ضحكني", "هزار", "ازيك", "ازيكم", "اخبارك", "عامل ايه", "عامله ايه", "شكرا", "متشكر", "صباح الخير",
+    "مساء الخير", "السلام عليكم", "اسمك ايه", "انت مين", "مين انت",
+))
+# Words that are chitchat only when they ARE the whole message ("ok", "شكرا"), not inside a question
+# ("is it ok for kidney patients?").
+_CHITCHAT_ONLY: frozenset[str] = frozenset(normalize_for_match(w) for w in (
+    "ok", "okay", "thanks", "thank", "you", "hi", "hey", "hello", "bye", "cool", "great", "nice",
+    "تمام", "اوكي", "شكرا", "متشكر", "مرسي", "اهلا", "سلام", "حلو", "جميل",
+))
+# Asking about the active drug together with ONE newly named drug ("ينفع آخده مع بنادول؟", "with ibuprofen").
+_COMBINE_CUES = (
+    "together", "combine", "combined", "interact", "interaction", "interactions", "with it", "with this",
+    "سوا", "سويا", "مع بعض", "يتعارض", "تتعارض", "تعارض", "تفاعل", "يتفاعل", "تداخل", "يتداخل", "معاه", "معاها",
+)
+_COMBINE_BEFORE_DRUG = frozenset({"مع", "with", "and", "plus", "بين", "وبين"})
+
 _WORD_RE = re.compile(r"\w+")
 
 # A message that is only a drug name ("زيلوريك", "Panadol?", "what is Zyloric") asks for an overview.
@@ -111,6 +139,34 @@ def _has_phrase(norm: str, phrases: tuple[str, ...]) -> bool:
     return False
 
 
+def _off_topic(norm: str) -> bool:
+    tokens = norm.split()
+    return _has_word(norm, _OFF_TOPIC) or bool(tokens) and all(t in _CHITCHAT_ONLY for t in tokens)
+
+
+def _has_word(norm: str, entries: frozenset[str]) -> bool:
+    """Whole-word (or whole-phrase) match against normalized text."""
+    tokens = norm.split()
+    padded = f" {norm} "
+    variants = {t for t in tokens} | {t[len(p):] for t in tokens for p in ("وال", "بال", "لل", "ال", "و")
+                                      if t.startswith(p) and len(t) - len(p) >= 3}  # "الماتش" -> "ماتش"
+    return bool(variants & entries) or any(" " in e and f" {e} " in padded for e in entries)
+
+
+def _combines_with_context(norm: str, mentions: list[DrugMention]) -> bool:
+    """The newly named drug is asked about together with the conversation's drug ("with X", "مع X", "وX")."""
+    if _has_phrase(norm, _COMBINE_CUES):
+        return True
+    tokens = norm.split()
+    for m in mentions:
+        first = m.matched_text.split()[0]
+        if first.startswith("و") and first[1:] and m.alias != first:
+            return True                                   # "زيرتك وبروفين" -> "و" glued to the drug name
+        if first in tokens and (i := tokens.index(first)) > 0 and tokens[i - 1] in _COMBINE_BEFORE_DRUG:
+            return True
+    return False
+
+
 def _only_drug_names(norm: str, mentions: list[DrugMention]) -> bool:
     """True when nothing but the drug name(s) and filler words ("دواء", "what is") remains in the message."""
     named = {t for m in mentions for t in m.matched_text.split()}
@@ -136,6 +192,7 @@ class RAGQueryAnalysis:
     carried_over: bool = False
     overview: bool = False  # only a drug name was sent: answer what it is used for, its dose and key warnings
     upload_ids: list[str] = field(default_factory=list)  # the user named an uploaded leaflet: answer from it first
+    query_en: str = ""  # English translation of an Arabic question (cross-lingual search, set by the engine)
     red_flag: bool = False
     brand_notes: list[BrandNote] = field(default_factory=list)
     dense_query: str = ""
@@ -153,7 +210,8 @@ class QueryAnalyzer:
     def __init__(self, resolver: BrandResolver) -> None:
         self.resolver = resolver
 
-    def analyze(self, query: str, context_drugs: list[str] | None = None) -> RAGQueryAnalysis:
+    def analyze(self, query: str, context_drugs: list[str] | None = None,
+                context_uploads: list[str] | None = None) -> RAGQueryAnalysis:
         norm = normalize_for_match(query)
         language = detect_language(query)
         mentions = self.resolver.detect(query)
@@ -162,20 +220,32 @@ class QueryAnalyzer:
 
         self_report = _has_phrase(norm, _SELF_REPORT)
         symptom = _has_phrase(norm, _SYMPTOMS)
-        asks_medicine = _has_phrase(norm, _ASK_FOR_MEDICINE)
+        asks_medicine = _has_phrase(norm, _ASK_FOR_MEDICINE) or (
+            _has_phrase(norm, _ASK_WHAT_TO_DO) and (symptom or self_report or not context_drugs))
         diagnosis = _has_phrase(norm, _DIAGNOSIS)
         red_flag = self_report and _has_phrase(norm, _RED_FLAGS) or _has_phrase(norm, ("i overdosed", "took too many"))
 
-        # Coreference: a follow-up with no drug of its own inherits the previous turn's drugs.
-        carried = False
-        if not drugs and context_drugs:
-            follow_up = sections or _has_phrase(norm, _FOLLOW_UP_CUES) or _has_phrase(norm, _MEDICAL_VOCAB)
-            if follow_up and not (asks_medicine or diagnosis):
+        # Follow-ups inside a conversation about a drug. Safety comes first: a request to diagnose or to suggest a
+        # medicine never inherits a drug. Otherwise a message naming no drug is a follow-up about the active drug
+        # by default ("ينفع أسوق بعده؟", "هل مناسي للحوامل" with a typo), unless it is clearly off-topic; and a
+        # message naming ONE new drug with an interaction cue ("ينفع آخده مع بنادول؟") is asked about BOTH drugs.
+        carried = combined = False
+        uploads = {u for m in mentions for u in m.upload_ids}
+        if context_drugs and not (asks_medicine or diagnosis or red_flag) and not _off_topic(norm):
+            if not drugs:
                 drugs, carried = list(context_drugs), True
+                uploads |= set(context_uploads or ())
+            elif len(set(drugs)) == 1 and drugs[0] not in context_drugs and _combines_with_context(norm, mentions):
+                drugs, carried, combined = [*context_drugs, drugs[0]], True, True
+                uploads |= set(context_uploads or ())
 
         intent = self._classify(
             drugs, sections, carried, self_report, symptom, asks_medicine, diagnosis, red_flag, norm
         )
+        if combined and intent is Intent.LEAFLET:
+            intent = Intent.INTERACTION
+        if not drugs and intent is Intent.LEAFLET and _off_topic(norm):
+            intent = Intent.OUT_OF_SCOPE  # "مين هيكسب الماتش؟": no drug and clearly not about medicine
         if intent is Intent.INTERACTION and "drug_interactions" not in sections:
             sections = [*sections, "drug_interactions"]
         if intent in (Intent.UNSAFE, Intent.OUT_OF_SCOPE):
@@ -192,7 +262,7 @@ class QueryAnalyzer:
         return RAGQueryAnalysis(
             query=query, language=language, intent=intent, mentions=mentions, drugs=drugs, sections=sections,
             carried_over=carried, overview=overview, red_flag=red_flag, brand_notes=notes,
-            upload_ids=sorted({u for m in mentions if m.generic in drugs for u in m.upload_ids}),
+            upload_ids=sorted(uploads) if drugs else [],
             dense_query=dense, sparse_query=f"{query} {drug_terms} {section_terms}".strip(),
         )
 

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from src.config import LEAFLETS_DIR
 from src.indexing.hybrid_index import CANDIDATES, HybridIndex, SearchResult
 from src.models import Chunk
+from src.rag.context import expand_query
 from src.rag.query_analyzer import Intent, RAGQueryAnalysis
 from src.text_utils import normalize_for_match
 
@@ -28,6 +29,7 @@ LEAD_CHUNK_BOOST = 1.6
 # A question naming an uploaded leaflet's own brand ("تركافيكس") is answered from that leaflet first; openFDA
 # chunks of the same active ingredient only fill the remaining places.
 UPLOAD_PRIORITY = 20.0
+MAX_PER_SECTION = 2  # keep the few chunks a local model gets diverse: at most 2 from any one section
 
 # Pharmacological class terms a leaflet may use instead of the other drug's name.
 CLASS_TERMS: dict[str, tuple[str, ...]] = {
@@ -61,6 +63,33 @@ class RetrievedChunk:
                 "dense_rank": self.dense_rank, "sparse_rank": self.sparse_rank, "text": self.chunk.text}
 
 
+def search_queries(analysis: RAGQueryAnalysis) -> tuple[list[str], str]:
+    """Dense queries and the BM25 query. An Arabic question with an English translation is searched both ways:
+    the English text matches the English openFDA leaflets, the Arabic text matches Arabic uploaded leaflets."""
+    extra = expand_query(analysis.query_en or analysis.query)  # e.g. empty stomach -> food meal milk
+    if not analysis.query_en:
+        return [analysis.dense_query], f"{analysis.sparse_query} {extra}".strip()
+    focus = analysis.dense_query.partition(" | ")[2]  # drug and section terms the analyzer added
+    english = f"{analysis.query_en} {extra} | {focus}".strip(" |")
+    return [english, analysis.dense_query], f"{analysis.sparse_query} {analysis.query_en} {extra}".strip()
+
+
+def diverse(results: list[RetrievedChunk], k: int, per_section: int = MAX_PER_SECTION) -> list[RetrievedChunk]:
+    """Best-first selection of k chunks with at most `per_section` from any one section (topped up if short)."""
+    picked: list[RetrievedChunk] = []
+    counts: dict[str, int] = {}
+    for r in results:
+        if len(picked) < k and counts.get(r.chunk.section, 0) < per_section:
+            picked.append(r)
+            counts[r.chunk.section] = counts.get(r.chunk.section, 0) + 1
+    for r in results:  # a drug with few sections: fill the remaining places in rank order
+        if len(picked) >= k:
+            break
+        if r not in picked:
+            picked.append(r)
+    return sorted(picked, key=results.index)
+
+
 def upload_prefixes(upload_ids: list[str]) -> tuple[str, ...]:
     """Chunk-id prefixes of the given uploads (the uploader indexes them as "upload:<id>::...")."""
     return tuple(f"upload:{u}::" for u in upload_ids)
@@ -88,8 +117,7 @@ class Retriever:
         if not drugs:
             if analysis.drugs:  # drug recognised but nothing indexed for it -> nothing to ground on
                 return []
-            hits = self.index.search_with(analysis.dense_query, analysis.sparse_query, top_k=k,
-                                          sections=analysis.sections)
+            hits = self.index.search_with(*search_queries(analysis), top_k=k, sections=analysis.sections)
             return [self._wrap(h) for h in hits]
         if analysis.intent is Intent.INTERACTION and len(drugs) >= 2:
             return self._interaction(analysis, drugs, k)
@@ -105,10 +133,12 @@ class Retriever:
 
             # With an uploaded leaflet in play, rank every chunk of the drug so none of the upload's is left out.
             pool = sum(1 for c in self.index.chunks.values() if c.drug_generic == drugs[0]) if prefixes else 0
-            hits = self.index.search_with(analysis.dense_query, analysis.sparse_query, top_k=k,
-                                          drugs=drugs, sections=analysis.sections, extra_boost=boost,
+            # All sections of the drug are searched; a guessed section is only a soft boost. More hits than
+            # needed are ranked so the final few can be spread over different sections.
+            hits = self.index.search_with(*search_queries(analysis), top_k=k * 3, drugs=drugs,
+                                          sections=analysis.sections, extra_boost=boost,
                                           candidates=max(CANDIDATES, pool))
-            return [self._wrap(h) for h in hits]
+            return diverse([self._wrap(h) for h in hits], k)
         return self._per_drug(analysis, drugs, k, analysis.sections)
 
     # ------------------------------------------------------------------ strategies
@@ -128,24 +158,26 @@ class Retriever:
             def boost(chunk: Chunk) -> float:
                 return UPLOAD_PRIORITY if prefixes and chunk.chunk_id.startswith(prefixes) else 1.0
 
-            hits = self.index.search_with(analysis.dense_query, analysis.sparse_query, top_k=k, drugs=[drug],
+            hits = self.index.search_with(*search_queries(analysis), top_k=k, drugs=[drug],
                                           sections=analysis.sections, extra_boost=boost)
             out += [self._wrap(h) for h in hits if h.chunk.chunk_id not in seen]
         return out[:k]
 
     def _per_drug(self, analysis: RAGQueryAnalysis, drugs: list[str], k: int, sections: list[str]) -> list[RetrievedChunk]:
         """Equal share per drug so every mentioned drug is represented; each search is filtered to ONE drug."""
-        each = max(3, math.ceil(k / len(drugs)))
+        each = max(2, math.ceil(k / len(drugs)))
         out: list[RetrievedChunk] = []
         for d in drugs:
             name = d.replace("_", " ")
-            hits = self.index.search_with(f"{analysis.query} | {name}", f"{analysis.query} {name}",
+            question = f"{analysis.query_en} {analysis.query}".strip()
+            hits = self.index.search_with([f"{analysis.query_en} | {name}" if analysis.query_en else "",
+                                           f"{analysis.query} | {name}"], f"{question} {name}",
                                           top_k=each, drugs=[d], sections=sections)
             out += [self._wrap(h) for h in hits]
         return self._interleave(out, drugs)
 
     def _interaction(self, analysis: RAGQueryAnalysis, drugs: list[str], k: int) -> list[RetrievedChunk]:
-        each = max(3, math.ceil(k / len(drugs)))
+        each = max(2, math.ceil(k / len(drugs)))
         out: list[RetrievedChunk] = []
         for d in drugs:
             others = [o for o in drugs if o != d]
@@ -160,7 +192,8 @@ class Retriever:
 
             hits = self.index.search_with(
                 dense_query=f"{name} drug interactions with {other_names} concomitant use",
-                sparse_query=f"{analysis.query} {name} {other_names} drug interactions concomitant coadministration "
+                sparse_query=f"{analysis.query} {analysis.query_en} {name} {other_names} drug interactions "
+                             f"concomitant coadministration "
                              f"{' '.join(terms)}",
                 top_k=each, drugs=[d], sections=list(INTERACTION_SECTIONS), extra_boost=boost,
             )
@@ -168,6 +201,15 @@ class Retriever:
         return self._interleave(out, drugs)
 
     # ------------------------------------------------------------------ helpers
+    def leaflets_mention_each_other(self, drugs: list[str]) -> bool:
+        """True if any chunk of one drug names another drug of the list (generic, brand or drug class)."""
+        for d in drugs:
+            terms = self._mention_terms([o for o in drugs if o != d])
+            if any(c.drug_generic == d and any(t in normalize_for_match(c.text) for t in terms)
+                   for c in self.index.chunks.values()):
+                return True
+        return False
+
     def _mention_terms(self, drugs: list[str]) -> tuple[str, ...]:
         terms: list[str] = []
         for d in drugs:

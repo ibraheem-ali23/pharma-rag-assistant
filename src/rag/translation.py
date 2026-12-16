@@ -4,8 +4,9 @@ The 1.5B local model reasons and cites reliably in English but mistranslates med
 itself ("10 أطعمة" for "10 caplets"). For Arabic questions the engine therefore asks it for an English answer and
 translates only that short answer:
 
-1. Online, through `deep-translator`: Google Translate, then MyMemory (both free, no key). Only the short English
-   answer is sent; never the question, the leaflet text or any recording. Each has a hard timeout and, after a
+1. Online, through `deep-translator`: Google Translate, then MyMemory (both free, no key). Only short texts are
+   sent: the English answer and, for cross-lingual search, the user's Arabic question (`QueryTranslator`); never
+   the leaflet text or any recording. Each has a hard timeout and, after a
    failure (offline, HTTP 429, daily quota), pauses for a while so an offline laptop does not wait on it every time.
 2. `LocalAnswerTranslator` - offline fallback: the local model itself with a medical glossary, followed by
    `sanitize_arabic_medical`, which repairs known mistranslations and drops leftover English boilerplate.
@@ -172,20 +173,23 @@ def sanitize_arabic_medical(arabic: str, english: str) -> str:
 
 # ----------------------------------------------------------------------------- online: deep-translator backends
 
-def _google_translate(text: str) -> str:
+def _google_translate(text: str, source: str = "en", target: str = "ar") -> str:
     from deep_translator import GoogleTranslator  # imported lazily: optional, and only needed online
 
-    return str(GoogleTranslator(source="en", target="ar").translate(text) or "")
+    return str(GoogleTranslator(source=source, target=target).translate(text) or "")
 
 
 MYMEMORY_MAX_CHARS = 480  # MyMemory rejects requests over 500 characters
 
 
-def _mymemory_translate(text: str) -> str:
+_MYMEMORY_CODES = {"en": "en-GB", "ar": "ar-SA"}
+
+
+def _mymemory_translate(text: str, source: str = "en", target: str = "ar") -> str:
     """MyMemory, line batches of at most ~480 characters (one request each), lines kept in order."""
     from deep_translator import MyMemoryTranslator
 
-    translator = MyMemoryTranslator(source="en-GB", target="ar-SA")
+    translator = MyMemoryTranslator(source=_MYMEMORY_CODES[source], target=_MYMEMORY_CODES[target])
     batches: list[list[str]] = [[]]
     for line in text.split("\n"):
         if batches[-1] and len("\n".join([*batches[-1], line])) > MYMEMORY_MAX_CHARS:
@@ -200,10 +204,14 @@ def _mymemory_translate(text: str) -> str:
     return "\n".join(out)
 
 
-class OnlineAnswerTranslator:
-    """A deep-translator backend with a hard timeout and a pause after failures."""
+TranslateFn = Callable[[str, str, str], str]  # (text, source, target) with language codes "en" / "ar"
 
-    def __init__(self, name: str, translate_fn: Callable[[str], str], timeout_s: float = 6.0,
+
+class OnlineAnswerTranslator:
+    """A deep-translator backend with a hard timeout and a pause after failures (shared by both directions:
+    a service that is blocked or offline is skipped for answers AND questions)."""
+
+    def __init__(self, name: str, translate_fn: TranslateFn, timeout_s: float = 6.0,
                  cooldown_s: float = 300.0) -> None:
         self.name = name
         self.timeout_s = timeout_s
@@ -212,24 +220,28 @@ class OnlineAnswerTranslator:
         self._retry_at = 0.0
 
     def to_arabic(self, text: str) -> str:
-        if time.monotonic() < self._retry_at:
-            raise TranslationError(f"{self.name} paused after a recent failure")
-        try:
-            out = translate_units(text, self._call)
-        except TranslationError:
-            self._retry_at = time.monotonic() + self.cooldown_s
-            raise
+        out = translate_units(text, lambda lines: self.translate(lines, "en", "ar"))
         if _CJK_RE.search(out) or not is_mostly_arabic(out):
             raise TranslationError(f"{self.name} did not return Arabic")
         return sanitize_arabic_medical(out, text)
 
-    def _call(self, text: str) -> str:
+    def translate(self, text: str, source: str, target: str) -> str:
+        """Raw translation; raises TranslationError, and pauses this backend after a failure."""
+        if time.monotonic() < self._retry_at:
+            raise TranslationError(f"{self.name} paused after a recent failure")
+        try:
+            return self._call(text, source, target)
+        except TranslationError:
+            self._retry_at = time.monotonic() + self.cooldown_s
+            raise
+
+    def _call(self, text: str, source: str, target: str) -> str:
         """Run the blocking request in a daemon thread: deep-translator sets no timeout of its own."""
         box: dict[str, object] = {}
 
         def run() -> None:
             try:
-                box["out"] = self._translate(text)
+                box["out"] = self._translate(text, source, target)
             except Exception as exc:  # network errors, HTTP 429 (TooManyRequests), quota, parsing errors
                 box["err"] = exc
 
@@ -248,14 +260,14 @@ class OnlineAnswerTranslator:
 
 
 class GoogleAnswerTranslator(OnlineAnswerTranslator):
-    def __init__(self, timeout_s: float = 6.0, cooldown_s: float = 300.0,
-                 translate_fn: Callable[[str], str] = _google_translate) -> None:
+    def __init__(self, timeout_s: float = 6.0, cooldown_s: float = 900.0,
+                 translate_fn: TranslateFn = _google_translate) -> None:
         super().__init__("google", translate_fn, timeout_s, cooldown_s)
 
 
 class MyMemoryAnswerTranslator(OnlineAnswerTranslator):
     def __init__(self, timeout_s: float = 10.0, cooldown_s: float = 300.0,
-                 translate_fn: Callable[[str], str] = _mymemory_translate) -> None:
+                 translate_fn: TranslateFn = _mymemory_translate) -> None:
         super().__init__("mymemory", translate_fn, timeout_s, cooldown_s)
 
 
@@ -323,3 +335,43 @@ class TranslatorChain:
             return out
         self.last_used = None
         raise TranslationError("; ".join(errors) or "no translator configured")
+
+
+# ----------------------------------------------------------------------------- questions: Arabic -> English
+
+class QueryTranslator:
+    """English version of a short Arabic question, for searching the English openFDA leaflets.
+
+    Uses the same online backends (and their pauses) as the answer translation; '' when offline, in which case
+    retrieval simply uses the Arabic question alone. Results are cached: demo questions repeat.
+    """
+
+    def __init__(self, backends: Sequence[OnlineAnswerTranslator], cache_size: int = 256) -> None:
+        self.backends = list(backends)
+        self.cache_size = cache_size
+        self._cache: dict[str, str] = {}
+        self.last_used: str | None = None
+
+    def to_english(self, text: str) -> str:
+        text = text.strip()
+        if not text:
+            return ""
+        if text in self._cache:
+            return self._cache[text]
+        self.last_used = None
+        for backend in self.backends:
+            t0 = time.perf_counter()
+            try:
+                out = backend.translate(text, "ar", "en").strip()
+            except TranslationError as exc:
+                log.info("question translator %s unavailable (%s)", backend.name, exc)
+                continue
+            if out and not _ARABIC_LETTER_RE.search(out) and not _CJK_RE.search(out):
+                log.info("question translated by %s in %.2fs: %r", backend.name, time.perf_counter() - t0, out)
+                self.last_used = backend.name
+                if len(self._cache) >= self.cache_size:
+                    self._cache.pop(next(iter(self._cache)))
+                self._cache[text] = out
+                return out
+        return ""
+

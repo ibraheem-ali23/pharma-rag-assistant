@@ -209,8 +209,10 @@ class BrandResolver:
                 skel = _skeleton(cand)
                 if len(skel) >= 4 and skel in self._ar_skeletons:
                     return self._mention(span, self._ar_skeletons[skel], exact=False)
-                if len(r := _rasm(cand)) >= _MIN_RASM_LEN and r in self._upload_rasm:
-                    return self._mention(span, self._upload_rasm[r], exact=False)
+                if len(r := _rasm(cand)) >= _MIN_RASM_LEN:
+                    close_rasm = difflib.get_close_matches(r, self._upload_rasm.keys(), n=1, cutoff=_FUZZY_RATIO)
+                    if close_rasm:  # "تيركافيكس" ~ "نر كافيكس": one OCR dot plus one extra letter
+                        return self._mention(span, self._upload_rasm[close_rasm[0]], exact=False)
             if len(cand) >= _MIN_FUZZY_LEN:
                 close = difflib.get_close_matches(cand, self.alias_to_generic.keys(), n=1, cutoff=_FUZZY_RATIO)
                 if close:

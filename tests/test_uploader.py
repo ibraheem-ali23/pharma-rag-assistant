@@ -383,7 +383,7 @@ def test_query_for_an_uploaded_brand_is_answered_from_the_upload_first(isolated_
 
     analyzer, retriever = QueryAnalyzer(isolated_index.resolver), Retriever(isolated_index, top_k=3)
     prefix = f"upload:{res.upload_id}::"
-    for query in ("تركافيكس", "ما هي جرعة تركافيكس؟"):          # typed correctly, matched despite the OCR dot error
+    for query in ("تركافيكس", "ما هي جرعة تركافيكس؟", "تيركافيكس"):  # matched despite the OCR dot error / a typo
         a = analyzer.analyze(query)
         assert a.drugs == ["acetaminophen"] and a.upload_ids == [res.upload_id], query
         top = retriever.retrieve(a)

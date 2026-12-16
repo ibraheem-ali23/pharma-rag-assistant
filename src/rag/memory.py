@@ -13,6 +13,7 @@ class Turn:
     drugs: tuple[str, ...]
     intent: str
     language: str
+    upload_ids: tuple[str, ...] = ()  # uploaded leaflet(s) the turn was answered from first
 
 
 class ConversationMemory:
@@ -34,6 +35,13 @@ class ConversationMemory:
         for turn in reversed(self.history(session_id)):
             if turn.drugs:
                 return list(turn.drugs)
+        return []
+
+    def last_uploads(self, session_id: str) -> list[str]:
+        """Uploaded leaflets of the most recent turn that had drugs (kept for follow-ups about that drug)."""
+        for turn in reversed(self.history(session_id)):
+            if turn.drugs:
+                return list(turn.upload_ids)
         return []
 
     def clear(self, session_id: str) -> None:

@@ -61,6 +61,7 @@ class Settings:
         default_factory=lambda: _provider("LLM_PROVIDER", "llamacpp", ("llamacpp", "ollama", "gemini")))  # type: ignore[arg-type]
     llm_timeout_s: int = field(default_factory=lambda: _env_int("LLM_TIMEOUT_S", 300))
     rag_top_k: int = field(default_factory=lambda: _env_int("RAG_TOP_K", 0))  # 0 = provider default
+    rag_source_chars: int = field(default_factory=lambda: _env_int("RAG_SOURCE_CHARS", 0))  # 0 = provider default
 
     llama_server_url: str = field(default_factory=lambda: _env("LLAMA_SERVER_URL", "http://127.0.0.1:11434").rstrip("/"))
     llama_server_bin: Path = field(default_factory=lambda: _project_path("LLAMA_SERVER_BIN", "bin/llama/llama-server.exe"))
@@ -107,11 +108,19 @@ class Settings:
 
     @property
     def top_k(self) -> int:
-        """Chunks sent to the LLM: 3 for a small local model (faster prompt processing on CPU, and fewer English
-        tokens drowning out an Arabic question), 8 for the cloud model."""
+        """Chunks sent to the LLM: 4 short ones for a small local model (prompt processing on CPU is the main
+        cost; see `source_chars`), 8 for the cloud model."""
         if self.rag_top_k > 0:
             return self.rag_top_k
-        return 3 if self.is_local else 8
+        return 4 if self.is_local else 8
+
+    @property
+    def source_chars(self) -> int:
+        """Longest excerpt of one chunk sent to the model (0 = whole chunk). Local models get the sentences most
+        relevant to the question, which keeps prompts ~600 tokens and answers around 15-25 s on this CPU."""
+        if self.rag_source_chars > 0:
+            return self.rag_source_chars
+        return 480 if self.is_local else 0
 
 
 def get_settings() -> Settings:

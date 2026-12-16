@@ -72,14 +72,14 @@ def test_mostly_arabic() -> None:
 
 def test_google_translator_translates_lines_and_keeps_markers() -> None:
     calls: list[str] = []
-    g = GoogleAnswerTranslator(translate_fn=lambda text: calls.append(text) or ARABIC_LINES)
+    g = GoogleAnswerTranslator(translate_fn=lambda text, *_: calls.append(text) or ARABIC_LINES)
     assert g.to_arabic(ANSWER) == EXPECTED and len(calls) == 1
 
 
 def test_google_translator_failure_pauses_it_so_offline_answers_stay_fast() -> None:
     calls: list[str] = []
 
-    def blocked(text: str) -> str:
+    def blocked(text: str, *_: str) -> str:
         calls.append(text)
         raise RuntimeError("TooManyRequests: HTTP 429")
 
@@ -92,7 +92,7 @@ def test_google_translator_failure_pauses_it_so_offline_answers_stay_fast() -> N
 
 
 def test_google_translator_has_a_hard_timeout() -> None:
-    def hangs(text: str) -> str:
+    def hangs(text: str, *_: str) -> str:
         time.sleep(5)
         return ARABIC_LINES
 
@@ -105,7 +105,7 @@ def test_google_translator_has_a_hard_timeout() -> None:
 
 def test_google_translator_rejects_non_arabic_output() -> None:
     with pytest.raises(TranslationError):
-        GoogleAnswerTranslator(translate_fn=lambda text: text).to_arabic(ANSWER)
+        GoogleAnswerTranslator(translate_fn=lambda text, *_: text).to_arabic(ANSWER)
 
 
 # ----------------------------------------------------------------------------- offline translator (local model)
@@ -139,7 +139,7 @@ def test_local_translator_rejects_leaked_scripts_and_english() -> None:
 # ----------------------------------------------------------------------------- chain
 
 def test_chain_falls_back_to_the_local_model_when_offline() -> None:
-    def offline(text: str) -> str:
+    def offline(text: str, *_: str) -> str:
         raise ConnectionError("no internet")
 
     local = LocalAnswerTranslator(FakeTextLLM(ARABIC_LINES))
@@ -150,7 +150,7 @@ def test_chain_falls_back_to_the_local_model_when_offline() -> None:
 
 def test_chain_prefers_the_online_translator() -> None:
     local = FakeTextLLM("unused")
-    chain = TranslatorChain([GoogleAnswerTranslator(translate_fn=lambda t: ARABIC_LINES), LocalAnswerTranslator(local)])
+    chain = TranslatorChain([GoogleAnswerTranslator(translate_fn=lambda t, *_: ARABIC_LINES), LocalAnswerTranslator(local)])
     assert chain.to_arabic(ANSWER) == EXPECTED and chain.last_used == "google" and local.calls == []
 
 
@@ -169,11 +169,11 @@ def test_sanitizer_repairs_english_words_glued_to_arabic_prefixes() -> None:
 # ----------------------------------------------------------------------------- MyMemory (second online backend)
 
 def test_chain_uses_mymemory_when_google_is_blocked() -> None:
-    def blocked(text: str) -> str:
+    def blocked(text: str, *_: str) -> str:
         raise RuntimeError("TooManyRequests: HTTP 429")
 
     chain = TranslatorChain([GoogleAnswerTranslator(translate_fn=blocked),
-                             MyMemoryAnswerTranslator(translate_fn=lambda t: ARABIC_LINES),
+                             MyMemoryAnswerTranslator(translate_fn=lambda t, *_: ARABIC_LINES),
                              LocalAnswerTranslator(FakeTextLLM("unused"))])
     assert chain.to_arabic(ANSWER) == EXPECTED and chain.last_used == "mymemory"
 

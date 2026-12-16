@@ -164,7 +164,7 @@ def test_grounded_answer_returns_structured_citations(index) -> None:
         assert c.excerpt.rstrip(" …") in index.chunks[c.chunk_id].text
     assert {d for d, _ in prompt_sources(llm)} == {"diclofenac"}   # the LLM only ever sees diclofenac chunks
     assert "Use only facts written in the SOURCES" in llm.calls[0]["system"]
-    assert llm.last_prompt.rstrip().endswith("If the sources do not answer it, set found=false.")
+    assert llm.last_prompt.rstrip().endswith("If the sources contain nothing related to the question, set found=false.")
     assert "English" in llm.calls[0]["system"]
 
 

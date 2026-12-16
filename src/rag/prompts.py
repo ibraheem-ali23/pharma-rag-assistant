@@ -14,52 +14,84 @@ SECTION_LABELS_AR_SHORT: dict[str, str] = {
     "storage_and_handling": "التخزين",
 }
 
+# The direct answer is a separate, constrained field: asked to "start with Yes/No", a 1.5B model often writes
+# only "Yes" and stops; with its own field the explanation in "answer" is still required.
+VERDICTS: tuple[str, ...] = ("Yes", "No", "Use caution", "Consult a doctor", "Not specified in the leaflet", "Overview")
+VERDICTS_AR: dict[str, str] = {
+    "Yes": "نعم", "No": "لا", "Use caution": "يُستخدم بحذر", "Consult a doctor": "استشر الطبيب",
+    "Not specified in the leaflet": "غير مذكور في النشرة",
+}
+
 ANSWER_SCHEMA: dict[str, object] = {
     "type": "object",
     "properties": {
-        "found": {"type": "boolean", "description": "true only if the sources contain the requested information"},
-        "answer": {"type": "string"},
+        "found": {"type": "boolean", "description": "false only if the sources contain nothing related"},
+        "verdict": {"type": "string", "enum": list(VERDICTS),
+                    "description": "direct answer to the user's real question"},
+        "answer": {"type": "string", "minLength": 20,
+                   "description": "one to three sentences applying the leaflet to the question, with [S#]"},
         "used_sources": {"type": "array", "items": {"type": "string"}, "description": "source ids like S1, S3"},
     },
-    "required": ["found", "answer", "used_sources"],
+    "required": ["found", "verdict", "answer", "used_sources"],
 }
 
 SYSTEM_PROMPT = """You are PharmaLens, a drug-leaflet information assistant.
 You answer ONLY from the official leaflet excerpts given as SOURCES [S1], [S2], ...
 
 Rules:
-1. Use only facts written in the SOURCES. No outside knowledge, no guessing, no filling gaps.
-2. Put the source id in square brackets after every fact, e.g. "The usual adult dose is 500 mg [S2]."
-   Use only ids that appear in SOURCES. List every id you cited in "used_sources".
-3. If the SOURCES do not contain the answer, set "found" to false and say it was not found in the indexed
-   leaflet (name the drug). You may mention related information that IS in the sources, with its citation.
-4. Write the whole answer in {language_name} only. When the user writes Arabic, translate the English facts
-   faithfully into clear Modern Standard Arabic; keep drug names, numbers and units exactly as in the source.
-5. Do not diagnose, do not recommend a drug for symptoms, do not personalise doses. Report what the leaflet says
-   (e.g. "the leaflet states the usual adult dose is ...").
-6. For two or more drugs: cover each drug and state clearly whether the leaflets mention an interaction between
-   them; if they do not, say so.
-7. If a PRODUCT NOTE is given, respect it (e.g. strength differences) and mention it when relevant to dosing.
-8. Be concise: at most about 150 words, short sentences or "- " bullet points. Never repeat a sentence.
-9. Never call a medicine "safe" unless a source says exactly that. For pregnancy, breast-feeding and other
-   safety questions, report the leaflet's own warnings and advice: when, for whom, and what to avoid.
+1. Use only facts written in the SOURCES. No outside knowledge. Never invent a dose, strength (mg, ml), age,
+   duration or any other number or fact that is not written in the SOURCES.
+2. Put the direct, practical answer to the user's real question in "verdict": "Yes", "No", "Use caution",
+   "Consult a doctor", "Not specified in the leaflet", or "Overview" when the user only named the drug. If the
+   leaflet gives a warning or precaution for the user's situation, the verdict is "Use caution", not "Yes".
+   Then explain in "answer" in one to three short sentences; never leave "answer" as just yes or no.
+3. Apply the leaflet's rules to the user's situation. A warning about drowsiness or operating machinery answers
+   a question about driving; advice about taking the drug with food answers a question about an empty stomach;
+   an age range answers a question about a child of a given age; the same goes for pregnancy, breast-feeding,
+   a missed dose, alcohol, and kidney or liver problems.
+4. If the exact situation is not covered, say that the leaflet does not specify it and give the closest related
+   warning or precaution from the SOURCES.
+5. Put the source id in square brackets after every fact, e.g. [S2]. Use only ids that appear in SOURCES and
+   list every id you cited in "used_sources".
+6. Set "found" to false only when the SOURCES contain nothing related to the question.
+7. Write the whole answer in {language_name}. Keep drug names, numbers and units exactly as in the source.
+8. Do not diagnose and do not recommend a drug for symptoms; report what the leaflet says.
+9. For two drugs: state whether the leaflets mention an interaction between them or their drug classes; if they
+   do not, say so.
+10. If a PRODUCT NOTE is given, respect it (e.g. strength differences).
+11. Never call a medicine "safe" unless a source says exactly that.
+12. Be concise: at most about 90 words. Never repeat a sentence.
 
-Reply as JSON: {{"found": true|false, "answer": "...", "used_sources": ["S1", ...]}}
+Reply as JSON: {{"found": true|false, "verdict": "...", "answer": "...", "used_sources": ["S1", ...]}}
 """
 
 ANSWER_INSTRUCTIONS: dict[str, str] = {
-    "en": ("INSTRUCTIONS: Answer the USER QUESTION in English using only the SOURCES above. End every fact with its "
-           "citation like [S1]. Never call a medicine safe unless a source says so; state its warnings as written. "
-           "If the sources do not answer it, set found=false."),
+    "en": ("INSTRUCTIONS: Answer the USER QUESTION in English using only the SOURCES above. Set verdict to the "
+           "direct answer (Yes / No / Use caution / Consult a doctor / Not specified in the leaflet); a warning "
+           "about the user's situation means Use caution. In answer, explain in one to three sentences, applying "
+           "the leaflet's rules to the user's situation. End every fact with its citation like [S1]. "
+           "Never invent doses or numbers that are not in the sources, and never call a medicine safe unless a "
+           "source says so. If the sources contain nothing related to the question, set found=false."),
     "ar": ("INSTRUCTIONS: أجب عن سؤال المستخدم باللغة العربية الفصحى فقط، مستخدمًا المصادر أعلاه فقط. "
-           "ضع رقم المصدر بعد كل معلومة بهذا الشكل [S1]. "
-           "اكتب أسماء الأدوية والأرقام والوحدات كما هي. لا تقل إن الدواء آمن إلا إذا ذكرت المصادر ذلك صراحةً، "
-           "واذكر التحذيرات كما وردت، ولا تكرر الجمل. إذا لم تجد الإجابة في المصادر فاجعل found=false."),
+           "ضع الإجابة المباشرة في verdict، ثم اشرح في answer بجملة إلى ثلاث جمل مطبقًا قواعد النشرة على "
+           "حالة المستخدم؛ التحذير المتعلق بحالته يعني Use caution. ضع رقم المصدر بعد كل معلومة بهذا الشكل [S1]. "
+           "اكتب أسماء الأدوية والأرقام والوحدات كما هي، ولا تخترع جرعات أو أرقامًا غير موجودة في المصادر. "
+           "لا تقل إن الدواء آمن إلا إذا ذكرت المصادر ذلك صراحةً، ولا تكرر الجمل. "
+           "إذا لم تجد في المصادر أي معلومة متعلقة بالسؤال فاجعل found=false."),
 }
 
 # Appended when an answer to an Arabic question came back in English (small models follow English sources).
 ARABIC_ONLY_REMINDER = ("تنبيه: إجابتك السابقة لم تكن بالعربية. اكتب قيمة answer باللغة العربية فقط "
                         "(ترجم معلومات المصادر إلى العربية) مع إبقاء أرقام المصادر مثل [S1].")
+
+# Two drugs whose leaflets never mention each other (nor each other's class): answered without the model.
+NO_INTERACTION_FOUND = {
+    "en": ("Not specified in the leaflet. The leaflets of {a} and {b} do not mention an interaction between these "
+           "two medicines. That does not prove that taking them together is risk-free: ask a pharmacist or doctor "
+           "before combining them."),
+    "ar": ("غير مذكور في النشرة. لا تذكر نشرتا {a} و{b} أي تداخل بين هذين الدواءين. وهذا لا يعني بالضرورة أن "
+           "الجمع بينهما بلا مخاطر، لذا استشر الصيدلي أو الطبيب قبل تناولهما معًا."),
+}
 
 LANGUAGE_NAMES = {"ar": "Arabic", "en": "English"}
 

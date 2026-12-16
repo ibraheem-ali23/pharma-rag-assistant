@@ -188,7 +188,7 @@ def test_llamacpp_with_qwen_1_5b_is_the_default(monkeypatch: pytest.MonkeyPatch)
         monkeypatch.delenv(name, raising=False)
     s = Settings()
     assert s.llm_provider == "llamacpp" and s.is_local and s.stt_provider == "local" and s.whisper_model == "tiny"
-    assert s.llama_server_url == "http://127.0.0.1:11434" and s.top_k == 3
+    assert s.llama_server_url == "http://127.0.0.1:11434" and s.top_k == 4 and s.source_chars == 480
     assert s.llama_model_path == get_settings().llama_model_path.parent / f"{MODEL}.gguf"
     assert s.llama_model_path.parent.name == "models" and s.llama_server_bin.parts[-3:] == ("bin", "llama",
                                                                                              "llama-server.exe")

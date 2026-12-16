@@ -5,9 +5,10 @@ Bilingual (Arabic/English) RAG over official openFDA drug labels — running **e
 ## Fully local AI pipeline
 
 Every AI step runs locally by default; no question, recording or leaflet leaves the computer, and the app keeps
-working with Wi-Fi switched off. The one exception is optional: with `ANSWER_TRANSLATOR=online` (the default) the
-short English answer to an Arabic question is sent to a free online translator (Google Translate, then MyMemory);
-`ANSWER_TRANSLATOR=local` keeps that step offline too.
+working with Wi-Fi switched off. The one exception is optional: with `ANSWER_TRANSLATOR=online` (the default) an
+Arabic question and the short English answer to it are sent to a free online translator (Google Translate, then
+MyMemory), so the question can also be searched in English and the answer read in Arabic;
+`ANSWER_TRANSLATOR=local` keeps both steps offline (Arabic questions are then searched as written).
 
 | Stage | Local component |
 |---|---|

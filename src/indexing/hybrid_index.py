@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -169,7 +169,7 @@ class HybridIndex:
 
     def search_with(
         self,
-        dense_query: str,
+        dense_query: str | Sequence[str],
         sparse_query: str,
         top_k: int = 8,
         drugs: list[str] | None = None,
@@ -177,19 +177,24 @@ class HybridIndex:
         candidates: int = CANDIDATES,
         extra_boost: Callable[[Chunk], float] | None = None,
     ) -> list[SearchResult]:
-        """RRF fusion of dense + BM25. `drugs` is a hard metadata filter; `sections` and `extra_boost` re-weight."""
-        dense = self.dense_search(dense_query, top_k=candidates, drugs=drugs)
+        """RRF fusion of dense + BM25. `drugs` is a hard metadata filter; `sections` and `extra_boost` re-weight.
+
+        Several dense queries (e.g. an Arabic question and its English translation) each add their own ranking.
+        """
+        dense_queries = [dense_query] if isinstance(dense_query, str) else [q for q in dense_query if q]
+        d_ranks = [{cid: r for r, (cid, _) in enumerate(self.dense_search(q, top_k=candidates, drugs=drugs), 1)}
+                   for q in dense_queries]
         sparse = self.sparse_search(sparse_query, top_k=candidates, drugs=drugs)
-        d_rank = {cid: r for r, (cid, _) in enumerate(dense, 1)}
         s_rank = {cid: r for r, (cid, _) in enumerate(sparse, 1)}
+        rankings = [*d_ranks, s_rank]
         boost_sections = set(sections or [])
 
         fused: dict[str, float] = {}
-        for cid in d_rank.keys() | s_rank.keys():
+        for cid in set().union(*rankings):
             chunk = self.chunks[cid]
             if drugs and chunk.drug_generic not in drugs:  # defence in depth: never leak other drugs
                 continue
-            score = sum(1.0 / (RRF_K + r[cid]) for r in (d_rank, s_rank) if cid in r)
+            score = sum(1.0 / (RRF_K + r[cid]) for r in rankings if cid in r)
             if chunk.section in boost_sections:
                 score *= SECTION_BOOST
             if extra_boost is not None:
@@ -197,7 +202,8 @@ class HybridIndex:
             fused[cid] = score
 
         best = sorted(fused.items(), key=lambda kv: kv[1], reverse=True)[:top_k]
-        return [SearchResult(self.chunks[cid], s, d_rank.get(cid), s_rank.get(cid)) for cid, s in best]
+        return [SearchResult(self.chunks[cid], s, min((d[cid] for d in d_ranks if cid in d), default=None),
+                             s_rank.get(cid)) for cid, s in best]
 
     def search(
         self,
